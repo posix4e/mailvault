@@ -1,0 +1,31 @@
+{
+  "name": "mailvault",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev --env staging --local",
+    "cf-typegen": "wrangler types --strict-vars false",
+    "typecheck": "npm run cf-typegen && tsc --noEmit",
+    "test": "vitest run",
+    "guard": "node scripts/guard-config.mjs",
+    "spec": "node scripts/spec-lint.mjs --write",
+    "fold": "node --experimental-strip-types scripts/fold-table.mjs",
+    "spec:lint": "node scripts/spec-lint.mjs",
+    "deploy:staging": "wrangler deploy --env staging"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@types/node": "^22.20.2",
+    "jsonc-parser": "^3.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.131.0"
+  },
+  "dependencies": {
+    "postal-mime": "^4.2.1"
+  }
+}

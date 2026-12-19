@@ -1,0 +1,101 @@
+import App
+
+/-! # The app with all the mail there is
+
+A vault of 400,000 messages. What is done at every keystroke, tap and minute may not go through them all. -/
+
+open MV Lean
+
+namespace LoadTest
+def HOUR : Nat := 3600000
+def T0 : Nat := 1797530000000
+def N : Nat := 400000
+
+def hexId (n : Nat) : String := let s := String.ofList (Nat.toDigits 16 n); String.ofList (List.replicate (32 - s.length) '0') ++ s
+def row (n : Nat) : Row :=
+  { id := hexId n, seq := n, sent := n % 50 == 0, arrived := T0 - n * 600000, size := 5000, addresses := [if n % 3 == 0 then "me@mine.example" else "hub@mine.example"]
+    marks := { done := if n % 4 == 0 then some T0 else none, toread := if n % 1000 == 1 then some T0 else none, snooze := if n % 5000 == 2 then some (T0 + HOUR) else none, expires := if n < 5000 then some (T0 + n * HOUR) else none, kept := n ≥ 5000 }
+    env := some { sender := { name := s!"Person {n % 3000}", address := s!"p{n % 3000}@x.example" }, to := [{ name := "Me", address := "me@mine.example" }], cc := [], more := 0, subject := s!"Subject {n}", preview := "Words of a message, as they begin.", attachments := [], unparsed := false } }
+
+def size (m : Model) : Nat := (view m).toWire.toJson.compress.length
+
+/-- The time of one update and of drawing the screen after it, the best of a few. -/
+def timed (what : String) (most : Nat) (m : Model) (msgs : List Msg) : IO (Model × Bool) := do
+  let mut m := m
+  let mut best := 1000000
+  for msg in msgs do
+    let t ← IO.monoMsNow
+    let (m', _) := stepAll msg m
+    let n := size m'
+    if n == 0 then IO.println "nothing drawn"
+    let took := (← IO.monoMsNow) - t
+    best := min best took
+    m := m'
+  let ok := best ≤ most
+  IO.println s!"{if ok then "ok  " else "FAIL"} {what}: {best} ms (at most {most})"
+  return (m, ok)
+end LoadTest
+
+open LoadTest in
+def main (args : List String) : IO UInt32 := do
+  let most (n : Nat) : Nat := if args.contains "--only-show" then 1000000 else n
+  let held := (List.range N).foldl (init := ({} : Held)) fun h i => h.put (row (i + 1))
+  let me : Senders := { domains := ["mine.example"], addresses := ["me@mine.example", "hub@mine.example"], accounts := [] }
+  let m : Model := { (default : Model) with phase := .opened, idiom := "mac", now := T0, net := .ok, held, senders := me, prefs := { sender := "me@mine.example" }, me := "x", gen := 1, counts := Lst.every.map fun l => (l.key, 1000) }
+  let mut bad := 0
+  let letters := (List.range 6).map fun i => String.ofList (List.replicate (i + 1) 'a')
+  let (m, _) ← timed "first drawing" 1000000 m [.dismiss]
+  let (w, ok0) ← timed "a new message" (most 900) m [.write]
+  for (what, part) in [("a letter in To", Part.to), ("a letter in the subject", .subject), ("a letter in the text", .text)] do
+    let (_, ok) ← timed what (most 60) w (letters.map (Msg.type part))
+    unless ok do bad := bad + 1
+  let (l, _) ← timed "sender's name open" 1000000 w [.lines]
+  let (_, ok1) ← timed "a letter in the name" (most 60) l (letters.map (Msg.type .name))
+  let (o, ok2) ← timed "a message opened" (most 200) m [.select (hexId 1), .select (hexId 3), .select (hexId 5)]
+  let (_, ok3) ← timed "the next one, by its key" (most 200) o [.move true, .move true, .move true]
+  let (_, ok4) ← timed "marked done" (most 200) m [.act .done [hexId 1], .act .done [hexId 3], .act .done [hexId 5]]
+  let (_, ok5) ← timed "another list" (most 900) m [.goTo .toread, .goTo .inbox, .goTo .sent, .goTo .inbox]
+  let (_, ok6) ← timed "a minute passing" (most 60) m [.host (.front (T0 + 60000)), .host (.front (T0 + 120000))]
+  for ok in [ok0, ok1, ok2, ok3, ok4, ok5, ok6] do unless ok do bad := bad + 1
+  -- what waits, looked up for each message: 40 parts of 500 waiting offline, and one part on its way (BULK-10)
+  for (what, parts, most') in [("20,000 ids waiting", 40, 500), ("one part on its way", 1, 500)] do
+    let ops : List Op := (List.range parts).map fun p => { id := s!"op-{p}", what := .act .done ((List.range 500).map fun i => hexId (p * 500 + i + 1)), made := T0, usual := T0 }
+    let t ← IO.monoMsNow
+    let h ← IO.lazyPure fun _ => m.held.setOps ops []
+    let built := (← IO.monoMsNow) - t
+    let t ← IO.monoMsNow
+    let marked ← IO.lazyPure fun _ => h.rows.fold (init := 0) fun n _ r => if (h.marks r).done.isSome then n + 1 else n
+    let tMarks := (← IO.monoMsNow) - t
+    let t ← IO.monoMsNow
+    let counted ← IO.lazyPure fun _ => Lst.every.foldl (fun n l => n + ({ m with held := h } : Model).count l) 0
+    let tCount := (← IO.monoMsNow) - t
+    let ok := marked > 0 && counted > 0 && built ≤ most 200 && tMarks ≤ most most' && tCount ≤ most 200
+    IO.println s!"{if ok then "ok  " else "FAIL"} {what}: made ready in {built} ms, every message's marks in {tMarks} ms, every count in {tCount} ms (at most 200, {most'}, 200)"
+    unless ok do bad := bad + 1
+  -- a device that holds all of it on disk, as the owner's did before devices kept only recent mail
+  let dir := System.FilePath.mk s!"/tmp/loadtest-{← IO.monoMsNow}"
+  IO.FS.createDirAll dir
+  MV.folder.set (dir, dir / "scratch")
+  let line (n : Nat) : String := (Json.mkObj [("row", Json.mkObj [("id", hexId n), ("state", "live"), ("epoch", toJson (1 : Nat)), ("envelope", "AAAA"), ("seq", toJson n),
+    ("folder", "in"), ("arrived", toJson (T0 - n * 600000)), ("size", toJson (5000 : Nat)), ("addresses", toJson ["me@mine.example"]), ("done", toJson T0),
+    ("expires", if n % 20 == 0 then toJson (T0 + 90 * 86400000) else Json.null), ("kept", toJson (n % 20 != 0))])]).compress
+  let h ← IO.FS.Handle.mk (dir / "journal") .write
+  for n in List.range N do h.putStrLn (line (n + 1))
+  h.flush
+  let t ← IO.monoMsNow
+  let k ← MV.load [] T0
+  let took := (← IO.monoMsNow) - t
+  let left := (← IO.FS.readFile (dir / "journal")).splitOn "\n" |>.length
+  -- what expires is not held for that: Expiring pages from the vault (BULK-10)
+  let ok := k.held.rows.size == 3000 && left < 30000
+  IO.println s!"{if ok then "ok  " else "FAIL"} starting with {N} messages on disk keeps {k.held.rows.size} and its journal {left - 1} lines: {took} ms"
+  unless ok do bad := bad + 1
+  let t ← IO.monoMsNow
+  let k2 ← MV.load [] T0
+  let again := (← IO.monoMsNow) - t
+  let ok := k2.held.rows.size == k.held.rows.size && again ≤ most 5000
+  IO.println s!"{if ok then "ok  " else "FAIL"} and the next start: {again} ms (at most {most 5000})"
+  unless ok do bad := bad + 1
+  IO.FS.removeDirAll dir
+  IO.println (if bad == 0 then "loadtest: all hold" else s!"loadtest: {bad} FAILED")
+  return if bad == 0 then 0 else 1

@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""A throwaway vault on this Mac, for the app and its journeys: the real Worker (test/local), set up by the real `mvault`,
+with the made-up mail of test/fixtures/eml in it.
+
+  scripts/local-vault up <dir> [--empty]   starts one; prints its address and passphrase as KEY=VALUE lines
+  scripts/local-vault down <dir>           stops it and takes its files away
+  scripts/local-vault off <dir>            stops it answering, as a lost connection would; `on` brings it back as it was
+
+and, as LeanNative's ui-tests calls its hooks (UI_BEFORE, UI_AFTER; app/Journeys/Host.lean asks for a vault of its own):
+
+  scripts/local-vault start <out>   scripts/local-vault vault <out> <name> [--empty]   scripts/local-vault stop <out> [simulator]
+"""
+import glob, json, os, re, shutil, signal, socket, subprocess, sys, time, urllib.parse, urllib.request
+os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ["PATH"]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MVAULT = os.path.join(ROOT, "lean/.lake/build/bin/mvault")
+PASSPHRASE = "orbit velvet kitchen lumber fossil anchor"
+
+def set_up(origin):
+    """`mvault setup`, answering as a person would: the kit's groups are read off what it showed."""
+    p = subprocess.Popen([MVAULT, "--origin", origin, "--stdin", "setup", "--own"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    for _ in range(2): p.stdin.write(PASSPHRASE + "\n")
+    p.stdin.flush()
+    kit = None
+    for line in p.stderr:
+        if m := re.match(r"\s+Kit\s+(\S+)", line): kit = m.group(1).split("-"); break
+    buf = ""
+    for _ in range(2):
+        while not (m := re.search(r"group (\d+) of 9: ", buf)):
+            c = p.stderr.read(1)
+            if not c: raise SystemExit(f"mvault setup stopped: {p.stdout.read()}")
+            buf += c
+        buf = ""
+        p.stdin.write(kit[int(m.group(1)) - 1] + "\n"); p.stdin.flush()
+    p.stdin.close()
+    if p.wait(60) != 0: raise SystemExit(f"mvault setup failed: {p.stdout.read()}")
+
+def serve(d, port):
+    origin = f"http://localhost:{port}"
+    conf = ["--config", "test/local/wrangler.jsonc", "--local", "--persist-to", os.path.abspath(os.path.join(d, "state"))]
+    log = open(os.path.join(d, "server.log"), "a")
+    p = subprocess.Popen(["npx", "wrangler", "dev", *conf, "--ip", "127.0.0.1", "--port", str(port), "--inspector-port", "0", "--show-interactive-dev-session=false"],
+                         cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    open(os.path.join(d, "pid"), "w").write(str(p.pid))
+    for _ in range(120):
+        try: urllib.request.urlopen(f"{origin}/health", timeout=2); break
+        except Exception: time.sleep(0.5)
+    else: raise SystemExit("the local vault did not start")
+
+def up(d, empty):
+    os.makedirs(d, exist_ok=True)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    origin = f"http://localhost:{port}"
+    conf = ["--config", "test/local/wrangler.jsonc", "--local", "--persist-to", os.path.abspath(os.path.join(d, "state"))]
+    subprocess.run(["npx", "wrangler", "d1", "migrations", "apply", "DB", *conf], cwd=ROOT, check=True, capture_output=True, env={**os.environ, "CI": "1"})
+    serve(d, port)
+    set_up(origin)
+    if not empty:
+        # in the order of the files' names, a minute apart, all of them yesterday: mail goes after 90 days
+        for n, f in enumerate(sorted(glob.glob(os.path.join(ROOT, "test/fixtures/eml/*.eml")))):
+            raw = open(f, "rb").read()
+            at = int(time.time() * 1000) - 86_400_000 + n * 60_000
+            to = re.search(rb"^To: .*?([\w.+-]+@[\w.-]+)", raw, re.M | re.I).group(1).decode()
+            q = urllib.parse.urlencode({"at": at, "to": to})
+            urllib.request.urlopen(urllib.request.Request(f"{origin}/local/arrive?{q}", data=raw, method="POST"), timeout=30).read()
+        urllib.request.urlopen(f"{origin}/local/sends?domain=mail.example", timeout=30).read()
+    json.dump({"origin": origin, "passphrase": PASSPHRASE}, open(os.path.join(d, "vault.json"), "w"))
+    print(f"MAILVAULT_TEST_ORIGIN={origin}\nMAILVAULT_TEST_PASSPHRASE={PASSPHRASE}")
+
+def off(d):
+    try: pid = int(open(os.path.join(d, "pid")).read())
+    except Exception: return
+    try: os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError: pass
+    os.remove(os.path.join(d, "pid"))
+
+def down(d):
+    off(d)
+    shutil.rmtree(os.path.join(d, "state"), ignore_errors=True)
+
+a = sys.argv[1:]
+if a[:1] == ["up"]: up(a[1], "--empty" in a)
+elif a[:1] == ["down"]: down(a[1])
+elif a[:1] == ["off"]: off(a[1])
+elif a[:1] == ["on"]: serve(a[1], int(json.load(open(os.path.join(a[1], "vault.json")))["origin"].rsplit(":", 1)[1]))
+elif a[:1] == ["start"]:
+    out = os.path.abspath(a[1]); os.makedirs(os.path.join(out, "vaults"), exist_ok=True)
+    open(os.path.join(out, "test-env"), "a").write(f"MAILVAULT_UI_FIXTURE={os.path.abspath(__file__)}\nMAILVAULT_UI_OUT={out}\n")
+elif a[:1] == ["vault"]:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", a[2]): raise SystemExit("not a journey's name")
+    d = os.path.join(a[1], "vaults", a[2]); down(d); shutil.rmtree(d, ignore_errors=True); up(d, "--empty" in a)
+elif a[:1] == ["stop"]:
+    for d in glob.glob(os.path.join(a[1], "vaults", "*")): down(d)
+else: raise SystemExit(__doc__)

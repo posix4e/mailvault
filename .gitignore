@@ -1,0 +1,13 @@
+node_modules/
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+worker-configuration.d.ts
+coverage/
+.DS_Store
+migrate/reader/v1/
+migrate/reader/v1.new/
+migrate/reader/.lake/
+migrate/last/

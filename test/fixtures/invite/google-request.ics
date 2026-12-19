@@ -1,0 +1,60 @@
+BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:REQUEST
+BEGIN:VTIMEZONE
+TZID:America/Los_Angeles
+X-LIC-LOCATION:America/Los_Angeles
+BEGIN:DAYLIGHT
+TZOFFSETFROM:-0800
+TZOFFSETTO:-0700
+TZNAME:PDT
+DTSTART:19700308T020000
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+END:DAYLIGHT
+BEGIN:STANDARD
+TZOFFSETFROM:-0700
+TZOFFSETTO:-0800
+TZNAME:PST
+DTSTART:19701101T020000
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+DTSTART;TZID=America/Los_Angeles:20270415T100000
+DTEND;TZID=America/Los_Angeles:20270415T103000
+DTSTAMP:20270301T171512Z
+ORGANIZER;CN=Dana Whitfield:mailto:dana@studio.example
+UID:4q7m2k9c1v3b5n8x6z0a2s4d@google.com
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Dana W
+ hitfield;X-NUM-GUESTS=0:mailto:dana@studio.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=
+ TRUE;CN=alex@mine.example;X-NUM-GUESTS=0:mailto:Alex@Mine.example
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=OPT-PARTICIPANT;PARTSTAT=TENTATIVE;CN=Priya
+  Raman;X-NUM-GUESTS=0:mailto:priya@studio.example
+ATTENDEE;CUTYPE=RESOURCE;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=Room 4B;
+ X-NUM-GUESTS=0:mailto:c_188abc@resource.calendar.google.example
+X-GOOGLE-CONFERENCE:https://meet.google.example/abc-defg-hij
+X-MICROSOFT-CDO-OWNERAPPTID:-1234567890
+CREATED:20270301T171511Z
+DESCRIPTION:Quarterly look at the roadmap.\n\nAgenda:\n- Retention\n- Invit
+ ations\, then questions\n\n-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~
+ :~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~::~:~::-\nJoin with Google Meet:
+  https://meet.google.example/abc-defg-hij\n\nLearn more about Meet at: htt
+ ps://support.google.example/a/users/answer/9282720\n\nPlease do not edit t
+ his section.\n-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:
+ ~:~:~:~:~:~:~:~:~:~:~:~:~:~:~::~:~::-
+LAST-MODIFIED:20270301T171512Z
+LOCATION:Room 4B\, 2nd floor
+SEQUENCE:0
+STATUS:CONFIRMED
+SUMMARY:Roadmap sync
+TRANSP:OPAQUE
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:This is an event reminder
+TRIGGER:-P0DT0H10M0S
+END:VALARM
+END:VEVENT
+END:VCALENDAR

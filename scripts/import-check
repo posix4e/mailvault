@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""`mvault import` from a throwaway copy of today's vault (v1's own server, from the v1 repository at the commit migrate/build names, which is not part of this repository) into a throwaway v3,
+as the owner would run it: tried, run, killed in the middle, run again, and once more after things changed on both sides.
+
+  scripts/import-check
+"""
+import glob, json, os, random, re, shutil, signal, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+os.environ["PATH"] = os.path.expanduser("~/.elan/bin") + ":/opt/homebrew/bin:/usr/local/bin:" + os.environ["PATH"]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+V1 = re.search(r"^V1=(\w+)", open(f"{ROOT}/migrate/build").read(), re.M).group(1)
+if V1 == "YOUR_V1_COMMIT": sys.exit("import-check: set V1 in migrate/build to a commit of your v1 repository first")
+MVAULT = f"{ROOT}/lean/.lake/build/bin/mvault"
+SECRET = "a secret for this Mac's throwaway vaults only"
+bad = 0
+def check(what, ok, more=""):
+    global bad
+    print(("ok   " if ok else "FAIL ") + what + ("" if ok else f"\n     {more}"), flush=True); bad += not ok
+
+tmp = tempfile.mkdtemp(prefix="import-check-"); old = f"{tmp}/v1"; state = f"{tmp}/old"; new = f"{tmp}/new"
+def sh(*a, **k):
+    r = subprocess.run(a, capture_output=True, text=True, **k)
+    if r.returncode: sys.exit(f"{' '.join(a)[:120]} failed:\n{r.stdout[-1500:]}{r.stderr[-1500:]}")
+    return r.stdout
+def words(*seen):
+    return [w for w in ["walk-through", "autumn catalogue", "Lindqvist", "Invoice", "Ferreira"] if any(w.encode() in s for s in seen)]
+try:
+    os.makedirs(old); os.makedirs(state)
+    if subprocess.run(["git", "-C", ROOT, "cat-file", "-e", V1]).returncode: sh("git", "-C", ROOT, "fetch", "-q", "origin", V1)
+    subprocess.run(f"git -C '{ROOT}' archive {V1} | tar -x -C '{old}'", shell=True, check=True)
+    sh("npm", "ci", "--no-audit", "--no-fund", cwd=old)
+    sh(f"{ROOT}/migrate/build"); sh("lake", "build", "mvault", cwd=f"{ROOT}/lean")
+    sh("npx", "tsx", "scripts/dev-vault.mts", "--port", "free", "--detach", state, "--state", f"{state}/vault.json", cwd=old)
+    v1 = json.load(open(f"{state}/vault.json"))
+    sh(f"{ROOT}/scripts/local-vault", "up", new, "--empty")
+    v3 = json.load(open(f"{new}/vault.json"))
+    env = {**os.environ, "MAILVAULT_PASSPHRASE": v1["passphrase"], "MAILVAULT_TOOL_TOKEN": v1["toolToken"], "MAILVAULT_KEYS_FILE": f"{tmp}/keys.json", "MAILVAULT_STATE_DIR": f"{tmp}/state", "MAILVAULT_MARK_SECRET": SECRET}
+    READER = f"{ROOT}/migrate/reader/.lake/build/bin/v1-reader"
+    # as the owner does it: no tool token, today's passphrase typed, and once; a wrong one is asked again
+    owner = {k: v for k, v in env.items() if k not in ("MAILVAULT_TOOL_TOKEN", "MAILVAULT_PASSPHRASE")}
+    def sign_in(*typed):
+        p = subprocess.run([MVAULT, "--origin", v3["origin"], "--stdin", "import", "--sign-in", "--from", v1["origin"]], input="".join(t + "\n" for t in typed), capture_output=True, text=True, env=owner, timeout=120)
+        return json.loads(p.stdout), p.stderr
+    got, err = sign_in("not it", v1["passphrase"])
+    check("signing in takes today's passphrase, and asks again for a wrong one", got.get("ok") and "that is not its passphrase" in err and v1["passphrase"] not in err, (got, err))
+    got, err = sign_in()
+    check("signed in already, nothing is asked", got.get("ok") and "passphrase" not in err, (got, err))
+    env = owner
+
+    def ask(origin, method, path, body=None, headers={}):
+        r = urllib.request.Request(origin + path, method=method, data=body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else None, headers={"content-type": "application/json", "x-requested-with": "XMLHttpRequest", **headers})
+        return json.loads(urllib.request.urlopen(r, timeout=60).read() or b"{}")
+    def public_key():
+        j = json.load(open(f"{tmp}/keys.json"))
+        flat = lambda x: [(k, v) for k, v in x.items()] + [p for v in x.values() if isinstance(v, dict) for p in flat(v)]
+        return next(v for k, v in flat(j) if "pub" in k.lower() and isinstance(v, str))
+    token = next(v for k, v in json.load(open(f"{tmp}/keys.json")).items() if k == "token")
+    was = lambda m, p, b=None: ask(v1["origin"], m, p, b, {"authorization": f"Bearer {token}"})
+    def deliver(subject, n, text="New words."):
+        raw = f"From: Late <late@x.example>\r\nTo: alex@mail.example\r\nSubject: {subject}\r\nMessage-ID: <late-{n}@x.example>\r\nDate: {time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime())}\r\n\r\n{text}\r\n".encode()
+        urllib.request.urlopen(urllib.request.Request(f"{v1['origin']}/cdn-cgi/handler/email?from=late%40x.example&to=alex%40mail.example", data=raw, method="POST", headers={"content-type": "message/rfc822"}), timeout=60).read()
+    rows = lambda: {m["id"]: m for m in was("GET", "/api/recent?limit=500")["messages"]}
+    def mvault(*a, typed=None, **more):
+        return subprocess.Popen([MVAULT, "--origin", v3["origin"], "--stdin", *a], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**env, **more}, start_new_session=True)
+    def bring(*a, **more):
+        p = mvault("import", "--from", v1["origin"], *a, **more); out, err = p.communicate(v3["passphrase"] + "\n", timeout=300)
+        try: return json.loads(out), err
+        except Exception: return {"ok": False, "out": out}, err
+    def here():
+        p = mvault("list", "-n", "500"); out, _ = p.communicate(v3["passphrase"] + "\n", timeout=60); return json.loads(out)["messages"]
+    def act(*a):
+        p = mvault(*a); out, _ = p.communicate(v3["passphrase"] + "\n", timeout=60); return json.loads(out)
+
+    # what the owner had done in v1 by then
+    r = sorted(rows().values(), key=lambda m: m["received_at"]); ids = [m["id"] for m in r]; now = int(time.time() * 1000)
+    was("PATCH", f"/api/msg/{ids[0]}", {"archived": True}); was("PATCH", f"/api/msg/{ids[1]}", {"expires_at": None}); was("PATCH", f"/api/msg/{ids[2]}", {"snoozed_until": now + 864e5 // 1})
+    was("PATCH", f"/api/msg/{ids[3]}", {"to_read": True}); was("POST", f"/api/msg/{ids[4]}/report", {"kind": "phishing"})
+
+    # and what else they had made: a box, a blocked sender, and drafts, sealed as their app does it
+    was("PUT", "/api/boxes", {"boxes": ["hub@mail.example"]})
+    made = json.loads(sh("npx", "tsx", "-e", """
+      import { seal, b64uEncode, b64uDecode, buildAad, sha256, utf8, PURPOSE } from "./shared/crypto.js"; import { ulid, ulidToBytes } from "./shared/ulid.js"; import { sealDraft } from "./shared/drafts.js";
+      (async () => {
+        const pubRaw = b64uDecode(process.argv[1]), fprBytes = await sha256(pubRaw);
+        const block = ulid(), one = ulid(), two = ulid();
+        const label = b64uEncode(await seal(pubRaw, utf8(JSON.stringify({ v: 1, scope: "domain", value: "pest.example" })), PURPOSE.block, buildAad(PURPOSE.block, ulidToBytes(block), fprBytes)));
+        const d = { v: 1, from: "alex@mail.example", to: [{ email: "maya@nordic-press.example", name: "Maya" }], cc: [], bcc: [], subject: "Plates, half written", text: "Dear Maya,", attachments: [], inReplyTo: null, references: [], replyOf: null };
+        console.log(JSON.stringify({ block, label, m: ulid(), one, envOne: await sealDraft({ pubRaw, fprBytes }, one, d), two, envTwo: await sealDraft({ pubRaw, fprBytes }, two, { ...d, subject: "With a file", attachments: [{ filename: "a.txt", type: "text/plain", content: "QQ==" }] }) }));
+      })();""", public_key(), cwd=old))
+    was("POST", f"/api/msg/{ids[5]}/report", {"kind": "spam", "block": {"id": made["block"], "scope": "domain", "value": "pest.example", "label_env": made["label"]}}); was("POST", f"/api/msg/{ids[5]}/not-junk")
+    for k in ("One", "Two"): was("PUT", f"/api/drafts/{made[k.lower()]}", {"revision": 0, "mutation_id": made["m"], "env": made["env" + k]})
+
+    got, err = bring("--try", "20")
+    check("trying reads from all the years, sends nothing, and says how large and how long all would be", got.get("ok") and got["tried"] == 15 and got["unreadable"] == 0 and "toUpload" in got["estimate"] and here() == [], (got, err[-800:]))
+    got, err = bring()
+    check("the import ends with a count of everything", got.get("ok") and got["thisRun"]["new"] == 15 and got["everything"] == [{"why": None, "n": 15, "taken": True}], (got, err[-1500:]))
+    owns = lambda *a: json.loads(mvault(*a).communicate(v3["passphrase"] + "\n")[0])
+    ds = {d["untrusted"]["subject"]: d["untrusted"] for d in owns("drafts")["drafts"]}
+    check("boxes, blocked senders and drafts came along, and a draft's files are said to be missing [MIG-02]", owns("boxes")["boxes"][0]["address"] == "hub@mail.example" and "1 boxes, 1 blocked senders, 2 drafts" in err and ds["Plates, half written"]["to"] == "Maya <maya@nordic-press.example>" and ds["Plates, half written"]["text"] == "Dear Maya," and "With a file" in ds, (err[-600:], ds))
+    owns("box", "hub@mail.example", "--off")
+    check("what it printed holds no word of the mail, nor the passphrase", not words(json.dumps(got).encode(), err.encode()) and v3["passphrase"] not in err)
+    mine = here()
+    check("the Inbox is as v1 had it: what was done, snoozed or junk is not in it", len(mine) == 12, len(mine))
+    by = {m["untrusted"]["subject"]: m for m in mine}
+    kept = [m for m in mine if m["kept"]]; toread = [m for m in mine if m["toread"]]
+    check("kept, to read and the dates came along", len(kept) == 1 and kept[0]["expires"] is None and len(toread) == 1 and sorted(m["arrived"] for m in mine) == sorted(m["received_at"] for m in rows().values() if m["id"] not in (ids[0], ids[2], ids[4])), (kept, toread))
+    w = by["Invitation: Site walk-through"]; p = mvault("show", w["id"]); shown = json.loads(p.communicate(v3["passphrase"] + "\n")[0])
+    check("a message opens with the owner's passphrase, with its attachment", "Site walk-through, Thursday 15:00." in shown["untrusted"]["text"] and any(a["type"] == "text/calendar" for a in shown["untrusted"]["attachments"]), shown)
+    p = mvault("devices"); ds = json.loads(p.communicate(v3["passphrase"] + "\n")[0])
+    check("its credential is gone afterwards", all(h["kind"] != "assistant" for h in ds["holders"]), ds)
+    disk = b"".join(open(f, "rb").read() for f in glob.glob(f"{new}/state/**/*", recursive=True) if os.path.isfile(f))
+    check("the new vault's stores hold no word of it", len(disk) > 50000 and not words(disk), words(disk))
+
+    # both sides go on
+    act("toread", by["Invoice 2026-0912"]["id"])
+    old_of = {m["received_at"]: i for i, m in rows().items()}
+    first = old_of[by["Invoice 2026-0912"]["arrived"]]; other = old_of[w["arrived"]]
+    was("PATCH", f"/api/msg/{first}", {"archived": True}); was("PATCH", f"/api/msg/{other}", {"archived": True}); was("DELETE", f"/api/msg/{ids[1]}")
+    deliver("Came after the import", 1)
+    got, err = bring()
+    check("run again, it brings what came and changed since, and nothing twice", got.get("ok") and got["thisRun"]["new"] == 1 and got["thisRun"]["changed"] >= 2, (got, err[-800:]))
+    mine = {m["untrusted"]["subject"]: m for m in here()}
+    check("what the owner did in the new vault since stays, and what they did in the old one came", "Invoice 2026-0912" in mine and "Invitation: Site walk-through" not in mine and "Came after the import" in mine and len(mine) == 12, list(mine))
+    got, _ = bring()
+    check("with nothing new it does nothing", got.get("ok") and got["thisRun"]["new"] == 0, got)
+
+    # the file that is double-clicked, at a terminal, by somebody who reads what it says
+    import pty
+    def click(answers):
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve("/bin/bash", ["bash", f"{ROOT}/Import my mail.command"], {**env, "MAILVAULT_ORIGIN": v3["origin"], "MAILVAULT_OLD": v1["origin"], "MAILVAULT_TRY": "20", "TERM": "dumb"})
+        seen = ""; todo = list(answers); end = time.time() + 200
+        while time.time() < end:
+            try: b = os.read(fd, 4096).decode(errors="replace")
+            except OSError: break
+            if not b: break
+            seen += b
+            if todo and todo[0][0] in seen[seen.rfind("\x00") + 1:]: w, t = todo.pop(0); seen += "\x00"; os.write(fd, (t + "\n").encode())
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), seen
+    last = f"{ROOT}/migrate/last"; kept = f"{tmp}/last"; had = os.path.isdir(last)
+    if had: shutil.move(last, kept)
+    try:
+        code, seen = click([("just Return to leave it", "")])
+        check("the double-click file tries first, says how long all would take, and leaves it at a Return", code == 0 and "Tried" in seen and "to send" in seen and "Nothing was imported" in seen, seen)
+        deliver("Before the double click", 2)
+        code, seen = click([("just Return to leave it", "y"), ("Passphrase: ", v3["passphrase"])])
+        check("at a y it brings the mail and says how much", code == 0 and "Done." in seen and "messages are in the new vault" in seen and v3["passphrase"] not in seen, seen)
+        code, seen = click([("Passphrase: ", v3["passphrase"])])
+        check("opened again, it tries nothing and goes on where it was", code == 0 and "Going on where it was" in seen and "Tried" not in seen and "Done." in seen, seen)
+    finally:
+        shutil.rmtree(last, ignore_errors=True)
+        if had: shutil.move(kept, last)
+
+    # killed at any moment, with small pieces so that there are many moments
+    for n in range(40): deliver(f"Late {n}", 100 + n, f"Number {n}. " + "More words. " * random.randint(1, 4000))
+    sh(f"{ROOT}/scripts/local-vault", "down", new); shutil.rmtree(new); sh(f"{ROOT}/scripts/local-vault", "up", new, "--empty"); v3 = json.load(open(f"{new}/vault.json"))
+    small = json.dumps({"pieceOf": 7, "few": 3, "reading": 3, "sending": 2, "slow": 500}); random.seed(5); cut = 0; got = {}
+    for i in range(30):
+        p = mvault("import", "--from", v1["origin"], MAILVAULT_IMPORT_TEST=small)
+        p.stdin.write(v3["passphrase"] + "\n"); p.stdin.flush()
+        try:
+            out, _ = p.communicate(timeout=1.0 + random.random() * 2.0 + i * 0.1); got = json.loads(out); break
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL); p.communicate(); cut += 1
+    total = len(rows())
+    n = sum(a["n"] for a in got.get("everything", []) if a["taken"])
+    check(f"killed {cut} times, the next run goes on, and in the end each message is there once", got.get("ok") and cut >= 4 and n == total and len(here()) == len(set(m["id"] for m in here())) == total - 5, (cut, got, total, len(here())))
+    tables = lambda f: subprocess.run(["sqlite3", f, ".tables"], capture_output=True, text=True).stdout
+    db = next(f for f in glob.glob(f"{new}/state/**/*.sqlite", recursive=True) if "moved" in tables(f))
+    q = lambda s: sh("sqlite3", db, s).strip()
+    check("and its search words are in one piece or on one loose card, none missing", q("SELECT count(*) FROM moved WHERE msg IS NOT NULL AND piece IS NULL AND msg NOT IN (SELECT msg FROM cards)") == "0" and int(q("SELECT count(*) FROM pieces")) >= 5, q("SELECT count(*) FROM pieces"))
+except Exception as e:
+    import traceback; traceback.print_exc(); check(f"ran to the end ({type(e).__name__})", False)
+finally:
+    subprocess.run(["npx", "tsx", "scripts/dev-vault.mts", "--stop", state], cwd=old, capture_output=True)
+    subprocess.run([f"{ROOT}/scripts/local-vault", "down", new], capture_output=True)
+    if not bad: shutil.rmtree(tmp, ignore_errors=True)
+    else: print("left for looking at: " + tmp)
+print("import-check: " + ("all hold" if not bad else f"{bad} FAILED")); sys.exit(bool(bad))

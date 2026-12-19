@@ -1,0 +1,12 @@
+# Reads today's vault (v1) on the owner's Mac, with today's own code: `v1/`, which migrate/build takes from the v1
+# repository at the commit it names (not part of this repository). A package of its own, since both versions have modules called Mvault.
+name = "reader"
+defaultTargets = ["v1-reader"]
+
+[[require]]
+name = "mailvault"
+path = "v1"
+
+[[lean_exe]]
+name = "v1-reader"
+root = "Main"

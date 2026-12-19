@@ -1,0 +1,29 @@
+# The MailVault app: iPhone, iPad and Mac, in Lean on LeanNative. docs/APP.md.
+name = "app"
+defaultTargets = ["App"]
+
+# The branch that joins LeanNative's pull requests 129 (no capabilities), 130 (formatted mail), 131 (the Mac's menu bar), 133 (the release's Swift check) and the Mac's release.
+[[require]]
+name = "leannative"
+git = "https://github.com/LeanNative/leannative.git"
+rev = "b5af1224c71b1c5577d377110e13c883332cab21"
+subDir = "framework/lean"
+
+[[require]]
+name = "mailvault"
+path = "../lean"
+
+[[lean_lib]]
+name = "App"
+
+[[lean_exe]]
+name = "ios-project"
+root = "App.Project"
+
+# The journeys: what a person does, on a simulator, against a throwaway vault (scripts/journeys).
+[[lean_lib]]
+name = "Journeys"
+
+[[lean_exe]]
+name = "journeys"
+root = "Journeys"

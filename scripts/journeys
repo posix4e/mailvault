@@ -1,0 +1,32 @@
+#!/bin/bash
+# The app's journeys on a throwaway simulator, each against a throwaway vault of its own (scripts/local-vault), and then
+# every claim held to the text on its picture (journey-qa).
+#
+#   scripts/journeys [NAME…]          on an iPhone
+#   scripts/journeys --pad [NAME…]    on an iPad
+#
+# The app is built under another id than MailVault's. What was seen is in $UI_OUT (app/ios/build/journeys).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PAD=0; [ "${1:-}" = --pad ] && { PAD=1; shift; }
+export APP_DIR="$ROOT/app" APP_ROOT=App SCHEME=MailVault MAILVAULT_BUNDLE_ID="${MAILVAULT_BUNDLE_ID:-example.mailvault-v3-try}"
+export UI_BEFORE="$ROOT/scripts/local-vault start" UI_AFTER="$ROOT/scripts/local-vault stop" UI_NAME=journey
+# UI_DEVICE_TYPE names an iPhone on the laptop's runners, for every repository: the iPad has a name of its own
+if [ "$PAD" = 1 ]; then export UI_DEVICE_TYPE="${UI_PAD_TYPE:-iPad Pro 13-inch (M5)}" UI_OUT="${UI_OUT:-$ROOT/app/ios/build/journeys-pad}"
+else export UI_DEVICE_TYPE="${UI_DEVICE_TYPE:-iPhone 17 Pro}" UI_OUT="${UI_OUT:-$ROOT/app/ios/build/journeys}"; fi
+(cd "$ROOT/lean" && lake build mvault >/dev/null)
+(cd "$APP_DIR" && lake build journeys >/dev/null)
+CI="$APP_DIR/.lake/packages/leannative/framework/native/ci"
+[ $# -gt 0 ] || { if [ "$PAD" = 1 ]; then set -- beside; else set -- walking-day edges writing finding sorting; fi; }
+export UI_JOURNEY="$APP_DIR/.lake/build/bin/journeys $*"
+"$CI/ui-tests"
+# a step's title may end with the spec entries it shows; journey-qa would look for that number on the screen
+QA="$UI_OUT/qa"
+rm -rf "$QA" && mkdir -p "$QA"
+for f in "$UI_OUT"/*; do case "${f##*/}" in qa | journeys.json) ;; *) ln -s "$f" "$QA/" ;; esac; done
+python3 - "$UI_OUT/journeys.json" "$QA/journeys.json" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+open(sys.argv[2], "w", encoding="utf-8").write(re.sub(r' \[[A-Z]{2,5}-\d{2}(?:, [A-Z]{2,5}-\d{2})*\](?=")', "", text))
+PY
+"$CI/journey-qa" "$QA" --backend heuristic --require-png --report "$UI_OUT/journey-qa-report.json"

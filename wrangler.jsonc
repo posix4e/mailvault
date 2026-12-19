@@ -1,0 +1,73 @@
+// MailVault: a mail vault whose server cannot open what it stores.
+//
+// The top level is the owner's vault, the Worker `mailvault-v3`. Email Routing rules deliver to the Worker of that name, so
+// it must never change. The Worker `mailvault` is the vault before this one: it is in use until it is retired
+// (docs/SWITCH.md), it is deployed from the branch `v1` alone, and nothing here may take its name, its addresses or its
+// stores. scripts/guard-config.mjs fails CI if anything does.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mailvault-v3",
+  "main": "src/index.ts",
+  "account_id": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "compatibility_date": "2026-08-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  // Only because a Cloudflare Access application, "MailVault v3", stands in front of it.
+  "routes": [{ "pattern": "vault.example.com", "custom_domain": true }],
+  // Logs carry enums, counts and booleans only. The Worker sees a message in the clear while it
+  // receives, sends or drains it: nothing from a message is ever logged.
+  // What the vault does by itself: src/jobs/tick.ts.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+
+  "vars": {
+    "ENVIRONMENT": "v3",
+    // Which app Apple is to tell. The key itself is two secrets, APNS_KEY_P8 and APNS_KEY_ID: without them, no notices.
+    "APNS_TEAM_ID": "YOUR_APPLE_TEAM_ID",
+    "APNS_TOPIC": "com.example.mailvault",
+    // Cloudflare Access is the outer gate; each device and assistant also has a credential of its
+    // own. The Worker verifies the assertion itself, so a request that reached it by a route that
+    // skipped Access is still refused.
+    // ACCESS_AUD: one audience tag per Access application, comma-separated.
+    // ACCESS_SERVICE_CLIENT_IDS: the Access service tokens that may act as machines.
+    // An empty value means no one. A missing value must never open anything.
+    "ACCESS_TEAM": "your-team",
+    "ACCESS_AUD": "YOUR_ACCESS_AUD",
+    "ACCESS_SERVICE_CLIENT_IDS": ""
+    // ACCESS_ALLOWED_EMAILS, an explicit list with no wildcard, is a secret, so that no address is in this repository.
+    // Without it, no one. MARK_SECRET is another: with a new one, mail that comes again is stored again. A copy is in the
+    // Keychain of the owner's Mac, as "mailvault-v3 MARK_SECRET". GMAIL_SECRET seals Gmail's credential.
+  },
+
+  "d1_databases": [
+    { "binding": "DB", "database_name": "mailvault-v3-db", "database_id": "00000000-0000-0000-0000-000000000001", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mailvault-v3" }],
+  // What the owner sends from their own domains. Which domains may be sent from is in D1: src/send/send.ts.
+  "send_email": [{ "name": "EMAIL" }],
+
+  // Bindings and vars are not inherited by an environment: what is not written here is not there.
+  // `routes` is inherited, so it is emptied.
+  "env": {
+    "staging": {
+      "name": "mailvault-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      "routes": [],
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "ACCESS_TEAM": "your-team",
+        // Empty until the staging Access application exists: the Worker answers /health and
+        // refuses everything else.
+        "ACCESS_AUD": "",
+        "ACCESS_ALLOWED_EMAILS": "",
+        "ACCESS_SERVICE_CLIENT_IDS": ""
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "mailvault-staging-db", "database_id": "00000000-0000-0000-0000-000000000002", "migrations_dir": "migrations" }
+      ],
+      "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mailvault-staging" }]
+    }
+  }
+}

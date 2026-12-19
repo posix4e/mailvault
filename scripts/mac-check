@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""The Mac app on this Mac, tried with nobody there. There is no simulator of a Mac, so this is a real app: built under an id
+of its own (never MailVault's), in the App Sandbox as the one TestFlight gets is, in a folder of its own inside that, against
+a throwaway vault. It shows a small window and an icon in the menu bar for two minutes, and ends itself. It does not touch
+the mouse, the keyboard or the login items. What stays behind is the sandbox's empty folder,
+~/Library/Containers/example.mailvault-v3-try, which macOS lets no script take away.
+
+  scripts/mac-check [--no-build] [--signed]
+
+--signed: signed by the owner's team with the certificate and the wildcard profile that are on this Mac, so that the app has
+the real Keychain and the hardened runtime. Without it files stand in for the Keychain, which an unsigned app is not given.
+"""
+import base64, json, os, subprocess, sys, tempfile, shutil, time, urllib.request
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP = os.path.join(ROOT, "app/ios/build/DerivedData/Build/Products/Debug-maccatalyst/MailVault.app")
+ID = "example.mailvault-v3-try"
+SIGNED = "--signed" in sys.argv
+env = {**os.environ, "APP_DIR": f"{ROOT}/app", "APP_ROOT": "App", "SCHEME": "MailVault", "MAILVAULT_BUNDLE_ID": ID,
+       # so that nobody takes it for their own, which may be open beside it
+       "MAILVAULT_SHOWN_NAME": "Test, do not click"}
+env.setdefault("LEAN_X86_64_PREFIX", os.path.expanduser("~/lean-x86_64/lean-4.35.0-darwin"))
+if SIGNED: env["MAILVAULT_SIGNED"] = "1"
+bad = 0
+def check(what, ok, more=""):
+    global bad
+    print(("ok   " if ok else "FAIL ") + what + ("" if ok else f"\n     {more}"), flush=True); bad += not ok
+
+if "--no-build" not in sys.argv:
+    sign = ["DEVELOPMENT_TEAM=YOUR_APPLE_TEAM_ID", "CODE_SIGN_STYLE=Automatic", "CODE_SIGN_IDENTITY=Apple Development", "ENABLE_HARDENED_RUNTIME=YES"] if SIGNED else []
+    r = subprocess.run([f"{ROOT}/app/.lake/packages/leannative/framework/native/ci/build-ios", "Debug", "maccatalyst", *sign], env=env, capture_output=True, text=True)
+    if r.returncode: sys.exit("the Mac build failed:\n" + r.stdout[-1500:] + r.stderr[-1500:])
+found = subprocess.run(["/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", f"{APP}/Contents/Info.plist"], capture_output=True, text=True).stdout.strip()
+if found != ID: sys.exit(f"this is a build of {found}, which this Mac may have in earnest: not run")
+signature = subprocess.run(["codesign", "-dvv", APP], capture_output=True, text=True).stderr
+granted = subprocess.run(["codesign", "-d", "--entitlements", ":-", APP], capture_output=True, text=True).stdout
+if "com.apple.security.app-sandbox" not in granted: sys.exit("this build is not in the App Sandbox: not run")
+tmp = tempfile.mkdtemp(prefix="mac-check-"); home = os.path.basename(tmp)
+vault = f"{tmp}/vault"
+up = subprocess.run([f"{ROOT}/scripts/local-vault", "up", vault], capture_output=True, text=True)
+
+def run(script, quit=True, meanwhile=None, **more):
+    """Starts the app, has it do what the lines say and quit, and gives what it said at each `say` and `files`, and how it
+    ended: in how many seconds after the last thing it said, and with what."""
+    e = {**os.environ, "MAILVAULT_TEST_ORIGIN": v["origin"], "MAILVAULT_TEST_HOME": home, "MAILVAULT_TEST_SAY": "\n".join(script + (["press quit"] if quit else [])), **more}
+    if not SIGNED: e["MAILVAULT_TEST_NO_KEYCHAIN"] = "1"
+    p = subprocess.Popen([f"{APP}/Contents/MacOS/MailVault"], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    stop = subprocess.Popen(["/bin/sh", "-c", f"sleep 180; kill -9 {p.pid}"], start_new_session=True)
+    said, other, last = {}, [], time.time()
+    for l in p.stdout:
+        if l.startswith("MAC-SAY "):
+            new = json.loads(l[8:]); said.update(new); last = time.time()
+            if meanwhile and "closed" in new: meanwhile()
+        else: other.append(l)
+    p.wait(); os.killpg(stop.pid, 9)
+    ended = {"after": round(time.time() - last, 1), "code": p.returncode}
+    if p.returncode: print(f"     the app ended with {p.returncode}, {ended['after']} s on: {''.join(other)[-1500:]}")
+    return said, ended
+def words(s): return " | ".join(s.get("words", []))
+try:
+    if up.returncode: sys.exit("no vault: " + up.stderr)
+    v = json.load(open(f"{vault}/vault.json"))
+    def arrive(subject):
+        raw = f"From: Later <later@x.example>\r\nTo: alex@mail.example\r\nSubject: {subject}\r\nMessage-ID: <{subject.replace(' ', '-')}@x>\r\n\r\nHello.\r\n".encode()
+        urllib.request.urlopen(urllib.request.Request(f"{v['origin']}/local/arrive?to=alex@mail.example", data=raw, method="POST")).read()
+    def login_off():
+        """Somebody at this Mac may have answered the question this app asks: its login item stays, for every later run too."""
+        s, _ = run(["wait 3000", "say now"])
+        if any(i.startswith("✓") for i in s.get("now", {}).get("menu", [])): run(["wait 3000", "press login", "wait 2500"]); return True
+        return False
+    if login_off(): print("     its login item was on, from a run before: turned off")
+    s, ended = run(meanwhile=lambda: arrive("With the window closed"), script=["wait 3000", "say locked", f"unlock {v['passphrase']}", *[x for n in range(11) for x in ("wait 800", f"say offer{n}")], "dismiss", "wait 1500", "say inbox",
+                    "choose Next message", "wait 4000", "say message", "choose Done", "wait 3000", "say done", "choose Undo", "wait 3000", "say undone",
+                    "choose New message", "wait 3000", "say writing", "choose Back", "wait 2000", "choose Next message", "wait 3000", "choose To read", "wait 2000", "say toread", "choose Not to read", "wait 2000", "signed-out", "wait 1000", "say needs",
+                    "window 0", "wait 2500", "say closed", "wait 63000", "say later", "press show", "wait 3500", "say again", "press lock", "wait 2500", "say lockedagain"])
+    L = lambda k: words(s.get(k, {}))
+    OFFER = "Start MailVault when you log in?"
+    check("a new Mac asks for the passphrase, and has its icon", "Open your vault" in L("locked") and s["locked"]["icon"] and s["locked"]["label"] == "MailVault: Locked", s.get("locked"))
+    check("WORK-01: unlocked, it asks once whether to start at login", any(OFFER in L(f"offer{n}") for n in range(11)), L("offer10"))
+    check("with the passphrase, the lists, the mail and no message chosen, side by side", OFFER not in L("inbox") and all(w in L("inbox") for w in ["Inbox · 15", "To read", "Settings", "15 messages", "Nadia Ferreira", "No message chosen"]), L("inbox"))
+    check("a message opens beside the list, by its key [LST-17]", "Site walk-through, Thursday 15:00." in L("message") and "The whole message as a file" in L("message") and "15 messages" in L("message"), L("message"))
+    keys = s["message"]["keys"]
+    wanted = ["down Next message", "up Previous message", "ctrl+cmd+a Done", "shift+cmd+s Snooze", "shift+cmd+l To read", "shift+cmd+k Keep", "cmd+delete Expire now", "alt+cmd+s The whole message as a file", "shift+cmd+j Move to Junk", "cmd+r Reply", "shift+cmd+f Forward", "shift+cmd+n Refresh", "cmd+f Search mail", "cmd+n New message", "cmd+, Settings"]
+    written = s.get("writing", {}).get("keys", [])
+    check("the menus list a key for every action on a message, and for new message, search, sync, send and moving on [LST-18]", all(any(k.lstrip("-") == w for k in keys) for w in wanted) and any(k.lstrip("-") == "shift+cmd+d Send" for k in written), (keys, written))
+    check("after Done the next message opens, and the count is less [LST-17]", "14 messages" in L("done") and "The whole message as a file" in L("done"), L("done"))
+    check("Undo brings it back", "15 messages" in L("undone"), L("undone"))
+    check("LST-18: To read, by its key, marks it and is then Not to read", any(k.endswith(" Not to read") for k in s["toread"]["keys"]) and "To read · 1" in L("toread"), s.get("toread"))
+    check("the icon says what it needs of the owner, and the line that says so can be chosen [WORK-02]", s["needs"]["label"] == "MailVault: Sign in again" and s["inbox"]["label"] in ("MailVault: Up to date", "MailVault: Working"), [s["needs"], s["inbox"]["label"]])
+    menus = {i for k in s.values() for i in k["menu"]}
+    check("its menu opens the window, locks and quits, and never shows a word of mail [WORK-02]", {"Open MailVault", "Lock", "Quit MailVault"} <= menus and all(m in {"Open MailVault", "Lock", "Start at Login", "Quit MailVault"} or m.startswith("MailVault: ") and m[11:] in {"Opening", "Locked", "Working", "Up to date", "Sign in again", "Gmail must be connected again", "A message was not sent", "Look at Health in Settings", "No connection"} for m in menus), menus)
+    check("WORK-01: not now leaves the login items alone", not any(i.startswith("✓") for i in menus), menus)
+    check("WORK-01: with its window closed it is out of the Dock and goes on", s["closed"]["windows"] == 0 and not s["closed"]["dock"] and s["closed"]["icon"], s.get("closed"))
+    check("a minute later too", s["later"]["windows"] == 0 and s["later"]["icon"], s.get("later"))
+    check("LST-06: the window opens again with what arrived while it was closed", s["again"]["windows"] == 1 and "16 messages" in L("again") and "With the window closed" in L("again"), s.get("again"))
+    check("Lock in the menu bar hides everything [KEY-08]", "Open your vault" in L("lockedagain") and "Nadia" not in L("lockedagain"), L("lockedagain"))
+    # the system itself ends an app that has not quit after five seconds
+    check("Quit in the menu ends it, at once", ended["code"] == 0 and ended["after"] < 4, ended)
+    s, _ = run(["wait 3000", f"unlock {v['passphrase']}", "wait 8000", "say unlocked"])
+    check("unlocked again, the same mail is there", "16 messages" in words(s.get("unlocked", {})), s)
+    check("WORK-01: it was asked once, and is not asked again", OFFER not in words(s["unlocked"]) and "16 messages" in words(s["unlocked"]), s["unlocked"])
+    arrive("While it was away")
+    s, _ = run(["wait 7000", "say atlogin", "window 1", "wait 3500", "say opened", "files disk"], LN_STARTED_AT_LOGIN="1")
+    check("started by the login, it has no window, and no passphrase is asked for [KEY-07]", s["atlogin"]["windows"] == 0 and "17 messages" in words(s.get("opened", {})) and "While it was away" in words(s["opened"]), {k: x for k, x in s.items() if k != "disk"})
+    files = {f: base64.b64decode(b) for f, b in s["disk"]}
+    disk = b"".join(files.values())
+    check("the mail is on disk, in the app's own sandbox", len(disk) > 20000 and any(f"/Library/Containers/{ID}/Data/" in f and f.endswith("/mailvault-v3/journal") for f in files), list(files)[:20])
+    if SIGNED:
+        check("the device's key is in the Keychain, and in no file", not any("/keychain-" in f for f in files), list(files))
+        check("signed by the team, with the hardened runtime, and the menu bar's bundle loads under it", "TeamIdentifier=YOUR_APPLE_TEAM_ID" in signature and "(runtime)" in signature, signature)
+    held = [w for w in ["Nadia", "walk-through", "While it was away", v["passphrase"]] if w.encode() in disk or w.encode("utf-16-le") in disk]
+    check("SEAL-06: no file of the app's sandbox holds a word of the mail or the passphrase", not held, [(w, [f for f, b in files.items() if w.encode() in b or w.encode("utf-16-le") in b]) for w in held])
+    s, _ = run(["wait 4000", "sign-out", "wait 4000", "say out", "files left", "remove"])
+    left = [f for f, b in s["left"] if f"/{home}/" in f and b]
+    check("signed out, the mail and the keys are gone from this Mac", "Open your vault" in words(s["out"]) and not left, left)
+except Exception as e:
+    check(f"ran to the end ({type(e).__name__}: {e})", False)
+finally:
+    try:
+        if login_off(): print("     somebody turned its login item on while it ran: turned off again")
+    except Exception: pass
+    subprocess.run([f"{ROOT}/scripts/local-vault", "down", vault])
+    if os.environ.get("KEEP"): print("kept:", tmp)
+    else: shutil.rmtree(tmp, ignore_errors=True)
+print("mac-check: " + ("all hold" if not bad else f"{bad} FAILED")); sys.exit(1 if bad else 0)

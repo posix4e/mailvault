@@ -1,0 +1,17 @@
+#!/bin/bash
+# Builds what `mvault import` runs: the reader of v1 with v1's own library, and nothing from the network.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# The commit of v1 (the vault before v3) whose lean/ the reader is built from. v1's history is not part of this
+# repository: put a commit of your own v1 repository here, and have it fetchable from origin (or fetched already).
+V1=YOUR_V1_COMMIT
+[ "$V1" != YOUR_V1_COMMIT ] || { echo "migrate/build: set V1 to a commit of your v1 repository first" >&2; exit 1; }
+export PATH="$HOME/.elan/bin:/opt/homebrew/bin:$PATH"
+if [ "$(cat "$HERE/reader/v1/.from" 2>/dev/null)" != "$V1" ]; then
+  git -C "$HERE" cat-file -e "$V1" 2>/dev/null || git -C "$HERE" fetch -q origin "$V1"
+  rm -rf "$HERE/reader/v1.new" && mkdir -p "$HERE/reader/v1.new"
+  git -C "$HERE/.." archive "$V1" lean | tar -x --strip-components=1 -C "$HERE/reader/v1.new"
+  echo "$V1" > "$HERE/reader/v1.new/.from"
+  rm -rf "$HERE/reader/v1" && mv "$HERE/reader/v1.new" "$HERE/reader/v1"
+fi
+cd "$HERE/reader" && lake build "$@"

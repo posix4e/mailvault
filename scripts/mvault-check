@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""`mvault` against the real Worker on this Mac, on a throwaway vault: test/local/worker.ts stands in for Cloudflare
+Access and Email Routing. Run after `lake build` in lean/. It leaves nothing behind.
+
+  scripts/mvault-check
+"""
+import json, os, pty, re, shutil, signal, socket, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MVAULT = os.path.join(ROOT, "lean/.lake/build/bin/mvault")
+tmp = tempfile.mkdtemp(prefix="mvault-check-")
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0)); PORT = s.getsockname()[1]
+ORIGIN = f"http://localhost:{PORT}"
+WRANGLER = ["npx", "wrangler"]
+CONF = ["--config", "test/local/wrangler.jsonc", "--local", "--persist-to", tmp]
+bad, said = 0, []
+
+def check(what, ok, more=""):
+    global bad
+    print(("ok   " if ok else "FAIL ") + what + ("" if ok else f"\n     {more}"))
+    bad += not ok
+
+def run(*args, typed=(), text=False):
+    """What it answered, and what it showed the person."""
+    p = subprocess.run([MVAULT, "--origin", ORIGIN, "--stdin", *(["--text"] if text else []), *args], input="".join(t + "\n" for t in typed), capture_output=True, text=True, timeout=120)
+    said.append(p.stdout); said.append(p.stderr)
+    return (p.stdout if text else json.loads(p.stdout)), p.stderr
+
+def post(path, body=b"", **q):
+    r = urllib.request.Request(f"{ORIGIN}{path}?{urllib.parse.urlencode(q)}", data=body, method="POST")
+    return json.load(urllib.request.urlopen(r, timeout=30))
+
+def mail(subject, text="Words.", frm="Maya <maya@press.example>", extra="", **q):
+    raw = f"From: {frm}\r\nTo: owner@example.com\r\nSubject: {subject}\r\nMessage-ID: <{subject.replace(' ', '-')}@x>\r\n{extra}\r\n{text}\r\n"
+    return post("/local/arrive", raw.encode(), **q)["id"]
+
+class Terminal:
+    """A person at a terminal: what they see decides what they type."""
+    def __init__(self, *args):
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.execv(MVAULT, [MVAULT, "--origin", ORIGIN, *args])
+        self.seen = self.all = ""
+    def until(self, words):
+        end = time.time() + 60
+        while words not in self.seen:
+            if time.time() > end: raise RuntimeError(f"never said {words!r}: {self.seen!r}")
+            try: got = os.read(self.fd, 4096).decode(); self.seen += got; self.all += got
+            except OSError: raise RuntimeError(f"ended before {words!r}: {self.seen!r}")
+        before, self.seen = self.seen.split(words, 1)
+        return before
+    def type(self, words): os.write(self.fd, (words + "\n").encode())
+    def rest(self):
+        while True:
+            try: got = os.read(self.fd, 4096)
+            except OSError: break
+            if not got: break
+            self.seen += got.decode(); self.all += got.decode()
+        return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1]), self.seen
+
+def with_kit(*args, first=()):
+    """A command that shows a kit and asks two of its groups back."""
+    t = Terminal(*args)
+    for prompt, words in first: t.until(prompt); t.type(words)
+    t.until("Kit      "); kit = t.until("\r\n").strip()
+    for _ in range(2):
+        t.until("From your copy, group "); n = int(t.until(" of 9: ")); t.type(kit.split("-")[n - 1])
+    code, rest = t.rest()
+    return kit, code, rest
+
+server = None
+helpers = []
+try:
+    subprocess.run([*WRANGLER, "d1", "migrations", "apply", "DB", *CONF], cwd=ROOT, check=True, capture_output=True, env={**os.environ, "CI": "1"})
+    log = open(os.path.join(tmp, "server.log"), "w")
+    server = subprocess.Popen([*WRANGLER, "dev", *CONF, "--ip", "127.0.0.1", "--port", str(PORT), "--inspector-port", "0", "--show-interactive-dev-session=false"], cwd=ROOT, stdout=log, stderr=log, start_new_session=True)
+    for _ in range(120):
+        try: urllib.request.urlopen(f"{ORIGIN}/health", timeout=2); break
+        except Exception: time.sleep(0.5)
+
+    got, _ = run("list", typed=["x"])
+    check("an empty vault says to set it up", got["error"] == "not-set-up", got)
+    got, _ = run("setup", "--own", typed=["password"])
+    check("setup refuses a passphrase that could be guessed, and an accented one",
+          got["error"] == "weak-passphrase" and run("setup", "--own", typed=["orbit café velvet"])[0]["error"] == "bad-passphrase", got)
+
+    # the passphrase it makes, at a real terminal, with one slip in the kit first
+    t = Terminal("setup"); seen0 = t.until("shown this once:"); words = t.until("Write it down").strip()
+    check("setup offers six random words", re.fullmatch(r"([a-z]+ ){5}[a-z]+", words) is not None, words)
+    t.until("Type it again: "); t.type(words); seen = t.until("Kit      ")
+    check("setup says the waits do not bind someone who copied the data", "guess at the passphrase without limit" in seen0)
+    check("the kit names the vault and the sign-in", ORIGIN in seen and "Sign-in" in seen)
+    t.until("group "); t.type("0000"); code, rest = t.rest()
+    check("a kit that was not copied is not accepted, and nothing is set up", code == 1 and "no-match" in rest and run("list", typed=["x"])[0]["error"] == "not-set-up", rest)
+    t = Terminal("setup"); t.until("shown this once:"); words = t.until("Write it down").strip()
+    t.until("Type it again: "); t.type("  " + words + " "); t.until("Kit      "); kit = t.until("\r\n").strip()
+    for _ in range(2):
+        t.until("From your copy, group "); n = int(t.until(" of 9: ")); t.type(kit.split("-")[n - 1].lower())
+    code, rest = t.rest()
+    check("setup, once part of the kit was given back; it says what the kit can do and what losing it means [KEY-02]",
+          "can read all your mail, if they can also sign in as you or have a copy of the stored data" in t.all and "the mail is lost" in t.all and code == 0 and '"ok":true' in rest, rest)
+    check("the passphrase and the kit are shown once, and what is typed is not", t.all.count(words) == 1 and t.all.count(kit) == 1, t.all)
+    check("a vault is set up once [KEY-01]", run("setup", typed=[])[0]["error"] == "already-set-up")
+
+    first = mail("First light", "The first words.\r\n\x1b[31mred\x1b[0m")
+    pdf = "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=x\r\n"
+    second = mail("With a file", "--x\r\nContent-Type: text/plain\r\n\r\nSee the file.\r\n--x\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQ=\r\n--x--", extra=pdf)
+    got, _ = run("list", typed=[words])
+    check("list: newest first, what came from outside apart [CLI-11]", [m["untrusted"]["subject"] for m in got["messages"]] == ["With a file", "First light"] and got["incomplete"] is False
+          and all("subject" not in m for m in got["messages"]), got)
+    got, _ = run("show", first, typed=[words])
+    check("show: the words of the message", "The first words." in got["untrusted"]["text"] and got["cut"] is False, got)
+    got, _ = run("show", first, typed=[words], text=True)
+    check("as text, mail cannot drive the terminal", "\x1b" not in got and "The first words." in got and "  | text:" in got, got)
+    out = os.path.join(tmp, "a.pdf")
+    got, _ = run("show", second, "--part", "1", "--to", out, typed=[words])
+    check("an attachment comes out whole", open(out, "rb").read() == b"%PDF-1.4", got)
+    check("and never over a file that is there", run("show", second, "--part", "1", "--to", out, typed=[words])[0]["error"] == "file-exists")
+
+    def inbox(): return [m["id"] for m in run("list", typed=[words])[0]["messages"]]
+    got, _ = run("done", first, second, typed=[words])
+    check("done takes both out of the Inbox", got["changed"] == sorted([first, second]) and inbox() == [], got)
+    run("undo", got["operation"], typed=[words])
+    check("undo brings both back", inbox() == [second, first])
+    run("snooze", first, "--until", "2030-01-01T08:00", typed=[words]); a = inbox()
+    run("unsnooze", first, typed=[words])
+    check("snooze and unsnooze", a == [second] and inbox() == [second, first])
+    run("keep", first, typed=[words]); run("toread", first, typed=[words])
+    m = [m for m in run("list", typed=[words])[0]["messages"] if m["id"] == first][0]
+    check("keep and to read", m["kept"] is True and m["expires"] is None and m["toread"], m)
+
+    # an assistant
+    name = f"check {PORT}"; helpers.append(name)
+    got, shown = run("assistant", name, "--read", "--act", typed=["yes", words])
+    check("making an assistant that reads says first who will see the mail [CLI-15]", got["ok"] and "will see whatever it reads" in shown and "could take its key" in shown, got)
+    check("one for a device the vault does not have is refused", run("assistant", f"other {PORT}", "--act", "--on", "Nowhere", typed=[words])[0]["error"] == "unknown")
+    h = lambda *a, **k: run("--as", name, *a, **k)[0]
+    check("it lists and opens mail with no passphrase", [m["id"] for m in h("list")["messages"]] == [second, first] and "first words" in h("show", first)["untrusted"]["text"])
+    op = h("done", second)["operation"]
+    check("it acts, and takes back its own", h("undo", op)["changed"] == [second])
+    check("it cannot take back the owner's keep [CLI-16]", h("unkeep", first)["skipped"] == [{"id": first, "why": "not-yours"}])
+    check("the owner's commands refuse it [CLI-13]", all(h(*c)["error"] == "not-allowed" for c in [("devices",), ("revoke", "--all"), ("passphrase",), ("kit",), ("assistant", "x", "--read")]))
+
+    # Gmail: this script is the browser, and test/support/google.ts is Google
+    client = os.path.join(tmp, "client.json"); json.dump({"installed": {"client_id": "123456789012-abcdefghijklmnop" + ".apps." + "googleusercontent.com", "client_secret": "GOCSPX" + "-client-secret-for-tests-only"}}, open(client, "w"))
+    check("with no account, it says how to connect one [GML-01]", "console.cloud.google.com" in run("gmail", typed=[words])[0]["next"])
+    check("a client of the wrong kind is told apart", run("gmail", "connect", "--client", __file__, typed=[words])[0]["error"] == "no-client")
+    def sign_in(answer, command=None):
+        more = {"MAILVAULT_ORIGIN": ORIGIN, "MAILVAULT_STDIN": "1", "MAILVAULT_DOWNLOADS": downloads, "TERM": "dumb"} if command else {}
+        p = subprocess.Popen(command or [MVAULT, "--origin", ORIGIN, "--stdin", "gmail", "connect", "--client", client], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**os.environ, "MAILVAULT_NO_BROWSER": "1", **more})
+        p.stdin.write(words + "\n"); p.stdin.flush(); seen = ""
+        while "https://accounts.google.com" not in seen: seen = p.stderr.readline()
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(seen.strip()).query)); back = q["redirect_uri"]
+        try: urllib.request.urlopen(back + "favicon.ico", timeout=10)
+        except urllib.error.HTTPError as e: check("the address it listens at answers nothing else", e.code == 404)
+        try: urllib.request.urlopen(back + "?code=stolen&state=other", timeout=10)
+        except urllib.error.HTTPError as e: check("nor somebody else's sign-in", e.code == 404)
+        page = urllib.request.urlopen(back + "?" + urllib.parse.urlencode({"state": q["state"], **answer(q)}), timeout=10).read().decode()
+        out, err = p.communicate(timeout=60); said.append(out); said.append(err)
+        return (out if command else json.loads(out)), page
+    code = lambda q: {"code": post("/local/google/code", account="alex@gmail.example", redirect=q["redirect_uri"], scope=q["scope"], challenge=q["code_challenge"])["code"]}
+    got, page = sign_in(lambda q: {"error": "access_denied"})
+    check("a sign-in that was closed connects nothing", got["error"] == "sign-in" and "not completed" in page, got)
+    got, page = sign_in(code)
+    check("connected, with the code and its verifier, and the page says to come back [GML-01]", got.get("connected") == "alex@gmail.example" and "Signed in" in page, got)
+    # the file to double-click takes the newest client of the right kind out of Downloads, and no other
+    downloads = os.path.join(tmp, "downloads"); os.mkdir(downloads); shutil.copy(client, os.path.join(downloads, "client_secret_1.json"))
+    json.dump({"web": {"client_id": "x", "client_secret": "y"}}, open(os.path.join(downloads, "client_secret_2.json"), "w"))
+    got, page = sign_in(code, [os.path.join(ROOT, "Connect my Gmail.command")])
+    check("Connect my Gmail does the same, and says which file it used", "Using client_secret_1.json" in got and "Connected: alex@gmail.example" in got and "Signed in" in page and words not in got, got)
+    raw = b"From: Bo <bo@x.example>\r\nTo: alex@gmail.example\r\nSubject: By way of Gmail\r\nMessage-ID: <g1@x>\r\n\r\nHello.\r\n"
+    post("/local/google/deliver", raw, account="alex@gmail.example"); post("/local/tick")
+    ms = run("list", typed=[words])[0]["messages"]
+    check("five minutes later new Gmail mail is in the vault", ms[0]["untrusted"]["subject"] == "By way of Gmail" and ms[0]["addresses"] == ["alex@gmail.example"], ms[0])
+    got, _ = run("gmail", typed=[words])
+    check("and the account says it is well", [(a["address"], a["state"], a["error"], a["failing"]) for a in got["accounts"]] == [("alex@gmail.example", "on", None, 0)], got)
+    got, _ = run("gmail", "disconnect", "alex@gmail.example", typed=[words])
+    check("disconnected, the mail that came stays", got["ok"] and "stays" in got["note"] and inbox()[0] == ms[0]["id"] and run("gmail", typed=[words])[0]["accounts"] == [], got)
+    run("done", ms[0]["id"], typed=[words])
+    check("nothing it showed was Google's secret", not any("GOCSPX" in s or "refresh" in s.lower() for s in said))
+
+    # a new passphrase
+    new = "orbit velvet kitchen lumber fossil anchor"
+    t0 = time.time(); got, shown = run("passphrase", "--own", typed=[words, new, new])
+    check("a new passphrase, and what an old copy of the data still opens is said", got["ok"] and "still opens the mail that came before" in shown, got)
+    check("the old one is refused", run("list", typed=[words])[0]["error"] == "wrong")
+    old, words = words, new
+    third = mail("After the change")
+    check("with the new one, mail from before and after opens [KEY-12]", inbox() == [third, second, first])
+    check("the assistant goes on", [m["id"] for m in h("list")["messages"]] == [third, second, first])
+
+    # damage
+    hurt = mail("To be hurt"); post("/local/damage", id=hurt, what="envelope")
+    ms = run("list", typed=[words])[0]["messages"]
+    check("a message that was changed says so, and hides none around it [SEAL-04]", ms[0] == {**ms[0], "id": hurt, "error": "could-not-be-opened"} and "untrusted" not in ms[0]
+          and [m["untrusted"]["subject"] for m in ms[1:]] == ["After the change", "With a file", "First light"], ms)
+    post("/local/damage", id=hurt, what="object")
+    got, _ = run("show", hurt, typed=[words])
+    check("and does not open in part", got.get("error") == "damaged" and "untrusted" not in got, got)
+    run("done", hurt, typed=[words])
+
+    check("how long mail is kept can be read and changed", run("expiry", typed=[words])[0]["expiryDays"] == 90 and run("expiry", "30", typed=[words])[0]["expiryDays"] == 30
+          and run("expiry", "0", typed=[words])[0]["ok"] is False)
+
+    # the kit, alone
+    got, _ = run("--kit", "list", typed=[kit.lower().replace("-", " ")])
+    check("the kit opens the vault without the passphrase", [m["id"] for m in got["messages"]] == [third, second, first], got)
+    t = Terminal("--kit", "passphrase"); t.until("Recovery kit: "); t.type(kit); t.until("shown this once:"); words = t.until("Write it down").strip()
+    t.until("Type it again: "); t.type(words); code, rest = t.rest()
+    check("and sets a new passphrase on a clean Mac [KEY-03]", code == 0 and len(inbox()) == 3, rest)
+    kit2, code, rest = with_kit("kit", first=[("Passphrase: ", words)])
+    check("a new kit, and the old one stops [KEY-15]", code == 0 and run("--kit", "list", typed=[kit])[0]["error"] == "wrong" and len(run("--kit", "list", typed=[kit2])[0]["messages"]) == 3, rest)
+    check("a kit with a slip is noticed before it is tried", run("--kit", "list", typed=[kit2[:-1] + ("0" if kit2[-1] != "0" else "G")])[0]["error"] == "bad-kit")
+
+    # search: the same as the app's, whichever words
+    ids = lambda *q, **k: [m["id"] for m in h("search", *q, **k)["messages"]]
+    a1 = mail("Harbour permits", text="The façade needs a permit before spring.\n> quoted giraffe\n", frm="Ana María <ana@harbour.example>", at=1765000000000)
+    b1 = mail("Lunch", text="Bring the permit too.", frm="Bo <bo@x.example>", at=1765100000000)
+    check("words, newest first, whatever their case and accents", ids("permit") == [b1, a1] and ids("FACADE", "permit") == [a1] and ids("ana maria") == [a1], ids("permit"))
+    check("phrases, what is left out, and filters", ids("permit", "-bring") == [a1] and ids("permit too") == [b1] and ids("from:harbour.example") == [a1] and ids("subject:lunch") == [b1] and ids("permit", "before:2025-12-06") == [a1] and ids("-from:bo", "permit") == [a1])
+    check("what somebody quoted is not their words; nothing found says that all was looked through", ids("giraffe") == [] and (lambda g: g["incomplete"] is False and g["looked"] == g["of"] > 0)(h("search", "giraffe")), h("search", "giraffe"))
+    before = (h("search", "permit"), h("search", "ana maria"))
+    got, _ = run("tidy", typed=[words])
+    check("put together in a piece, the same is found, and what came since too [SRCH-08]", got["put together"] > 3 and (h("search", "permit"), h("search", "ana maria")) == before and run("tidy", typed=[words])[0]["put together"] == 0, got)
+    c1 = mail("Straße", text="Ein permit für die Straße.", frm="Cy <cy@x.example>", at=1765200000000)
+    check("and what comes afterwards is found with it", ids("permit") == [c1, b1, a1] and ids("strasse") == [c1])
+    run("done", b1, typed=[words])
+    check("marks are those of now", ids("permit", "is:done") == [b1] and ids("permit", "in:inbox") == [c1, a1])
+    check("what is not a filter is looked for as words", ids("is:green") == [] and h("search", "is:green")["ok"])
+    check("an assistant that cannot read cannot search", run("assistant", f"blind-{PORT}", "--act", typed=[words])[0]["ok"] and (helpers.append(f"blind-{PORT}") or run("--as", f"blind-{PORT}", "search", "permit")[0]["error"] == "not-allowed"))
+
+    # junk, boxes and health, by an assistant [CLI-05]
+    j1 = mail("Cheap pills", frm="P <p@pills.example>")
+    got = h("junk", j1)
+    check("an assistant reports junk, and takes it back", got["changed"] == [j1] and j1 not in [m["id"] for m in h("list")["messages"]] and h("undo", got["operation"])["changed"] == [j1] and j1 in [m["id"] for m in h("list")["messages"]], got)
+    check("and sets an address aside and releases it", h("box", "owner@example.com")["ok"] and h("boxes")["boxes"][0]["address"] == "owner@example.com" and h("list")["messages"] == [] and h("box", "owner@example.com", "--off")["ok"] and len(h("list")["messages"]) > 0)
+    check("it cannot expire mail, nor see whom the owner blocked", h("expire", j1)["error"] == "bad-request" and h("blocked")["error"] == "bad-request")
+    got = h("health")
+    check("health says how much there is and what needs the owner, with nothing of any message", got["ok"] and got["held"] > 5 and got["needs"] == [] and "pills" not in json.dumps(got), got)
+
+    # drafts, by an assistant and by the owner
+    letter_ = os.path.join(tmp, "letter.txt"); open(letter_, "w").write("Dear Maya,\nthe plates are here.\n")
+    writer = f"writer-{PORT}"; helpers.append(writer)
+    got, _ = run("assistant", writer, "--draft", typed=[words]); wid = got["id"]
+    w = lambda *a, **k: run("--as", writer, *a, **k)[0]
+    one = ["draft", "--from", "Owner <me@mine.example>", "--to", "Maya <maya@press.example>", "--subject", "Plates", "--body", letter_]
+    got = w(*one); again = w(*one)
+    check("an assistant that cannot read writes a draft, and the same one twice is one", got["ok"] and again["ok"] and got["draft"] == again["draft"], (got, again))
+    check("it can read none, change none by its id, and send none", w("drafts")["error"] == "not-allowed" and w("draft", got["draft"], "--subject", "x")["error"] == "not-allowed" and "send" not in [x for x in run("drafts", typed=[words])[0]], w("drafts"))
+    ds = run("drafts", typed=[words])[0]["drafts"]
+    check("the owner sees it, with its words apart as untrusted", len(ds) == 1 and ds[0]["untrusted"]["text"] == open(letter_).read() and ds[0]["untrusted"]["to"] == "Maya <maya@press.example>" and ds[0]["by"] == wid, ds)
+    got, _ = run("draft", ds[0]["id"], "--subject", "The plates", typed=[words])
+    check("the owner changes it, and the rest stays", got["ok"] and got["version"] == 2 and run("drafts", typed=[words])[0]["drafts"][0]["untrusted"]["text"] == open(letter_).read(), got)
+    check("an address that is none is refused by its name", "jan" in run("draft", "--to", "jan", "--body", letter_, typed=[words])[0]["advice"])
+    check("what the assistant did, and when", [d["act"] for d in run("did", writer, typed=[words])[0]["did"]] == ["draft"])
+    check("and the owner deletes it", run("undraft", ds[0]["id"], typed=[words])[0]["ok"] and run("drafts", typed=[words])[0]["drafts"] == [])
+
+    # sending: only once Cloudflare keeps no text [SEAL-09]
+    import http.server, threading
+    class Cloudflare(http.server.BaseHTTPRequestHandler):
+        preview, asked, stuck = True, [], False
+        def log_message(self, *a): pass
+        def say(self, result, status=200):
+            b = json.dumps({"success": status == 200, "result": result}).encode()
+            self.send_response(status); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        def do_GET(self):
+            C = Cloudflare; C.asked.append(("GET", self.path))
+            if self.headers["authorization"] != "Bearer a-token": return self.say(None, 403)
+            if self.path.startswith("/zones?"): return self.say([{"id": "z1"}] if self.path.endswith("=mine.example") else [])
+            self.say([{"id": "s1", "name": "Post.mine.example", "preview_enabled": C.preview}])
+        def do_PATCH(self):
+            C = Cloudflare; body = json.loads(self.rfile.read(int(self.headers["content-length"]))); C.asked.append(("PATCH", self.path, body))
+            if not C.stuck: C.preview = body["preview_enabled"]
+            self.say({})
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cloudflare); threading.Thread(target=web.serve_forever, daemon=True).start()
+    os.environ["MAILVAULT_CLOUDFLARE"] = f"http://localhost:{web.server_address[1]}"
+    Cloudflare.stuck = True
+    got, shown = run("sending", "post.mine.example", typed=[words, "a-token"])
+    check("while Cloudflare keeps the text of what is sent, nothing can be", got["error"] == "cloudflare" and "about 30 days" in shown, got)
+    Cloudflare.stuck = False
+    got, _ = run("sending", "post.mine.example", typed=[words, "a-token"])
+    check("`mvault` turns that off, looks that it is off, and then the domain can send [SEAL-09]", got.get("sends") is True and Cloudflare.preview is False and Cloudflare.asked[-1][0] == "GET", got)
+    check("a token that may not is told what it needs", "Email Sending, Edit" in run("sending", "post.mine.example", typed=[words, "another"])[0]["advice"])
+    check("without a token the owner says so themself, or nothing changes", run("sending", "post.example", typed=[words, "", "no"])[0]["error"] == "declined" and run("sending", "post.example", typed=[words, "", "yes"])[0]["ok"])
+    check("and a domain can be taken back", run("sending", "post.example", "--off", typed=[words])[0]["sends"] is False)
+    got, _ = run("sending", "post.example", "Other.example", typed=[words, "", "yes"])
+    check("several domains at once, unlocked once and asked once", got.get("sends") is True and got.get("domains") == ["post.example", "other.example"], got)
+    got, _ = run("sending", "third.example", typed=[words, "yes"])
+    check("a yes where the token is asked is the owner's yes, not a token", got.get("sends") is True, got)
+    got, _ = run("sending", "fourth.example", "--preview-off", typed=[words])
+    check("with --preview-off only the passphrase is asked", got.get("sends") is True and got.get("domains") == ["fourth.example"], got)
+
+    # rules for future mail, the owner's alone
+    day = 86_400_000
+    run("expiry", "90", typed=[words])
+    got, _ = run("rule", "News@Shop.example", "--done", typed=[words])
+    check("a rule for an address", got["ok"] and (got["sender"], got["goesTo"], got["whole"]) == ("news@shop.example", "done", False), got)
+    r1 = mail("Weekly deals", frm="Shop <news@shop.example>")
+    got, _ = run("ruled", "news@shop.example", typed=[words])
+    check("its new mail arrives done and out of the Inbox, and the rule shows what it caught [RULE-01]",
+          [(m["id"], m["state"], m["untrusted"]["subject"]) for m in got["messages"]] == [(r1, "live", "Weekly deals")] and got["messages"][0]["done"] and got["messages"][0]["expires"] > time.time() * 1000 + 89 * day and r1 not in inbox()
+          and got["incomplete"] is False and got["caught"] == 1, got)
+    got, _ = run("rule", "promo.example", "--expire30", typed=[words])
+    check("a rule for a whole domain", got["ok"] and (got["sender"], got["goesTo"], got["whole"]) == ("@promo.example", "expire30", True), got)
+    t0 = int(time.time() * 1000)
+    r2 = mail("Flash sale", frm="Promo <offers@mail.promo.example>", at=t0); r3 = mail("Last chance", frm="Promo <offers@promo.example>", at=t0 + 1000)
+    got, _ = run("ruled", "@promo.example", typed=[words])
+    check("with expire30 the domain's mail, and its subdomains', arrives done and expiring 30 days after it came [RULE-01]",
+          [m["id"] for m in got["messages"]] == [r3, r2] and all(m["done"] and t0 + 29 * day < m["expires"] <= t0 + 1000 + 30 * day for m in got["messages"]) and not {r2, r3} & set(inbox()), got)
+    got, _ = run("ruled", "@promo.example", "-n", "1", typed=[words])
+    check("what a rule caught comes in pages, and says when there is more", [m["id"] for m in got["messages"]] == [r3] and got["incomplete"] is True, got)
+    got, _ = run("rules", typed=[words])
+    check("rules: each, newest first, whom it is for opened here, when it was made and what it caught [RULE-03]",
+          [(r["sender"], r["goesTo"], r["whole"], r["caught"]) for r in got["rules"]] == [("@promo.example", "expire30", True, 2), ("news@shop.example", "done", False, 1)]
+          and all(t0 - day < r["made"] <= int(time.time() * 1000) for r in got["rules"]), got)
+    shown, _ = run("rules", typed=[words], text=True)
+    check("and as text", "sender: @promo.example" in shown and "goesTo: expire30" in shown, shown)
+    refused = lambda *a: run("rule", *a, typed=[words])[0].get("error")
+    check("a provider anyone can have an address at, and the owner's own addresses and domains, cannot be ruled [RULE-02]",
+          [refused(*a) for a in [("@gmail.com", "--done"), ("@mail.gmail.com", "--done"), ("@post.example", "--done"), ("@news.other.example", "--expire30"), ("owner@example.com", "--done"), ("a@third.example", "--done")]]
+          == ["shared", "shared", "own", "own", "own", "own"] and [r["sender"] for r in run("rules", typed=[words])[0]["rules"]] == ["@promo.example", "news@shop.example"])
+    check("a rule says what it does, once, about something that is an address or a domain",
+          [refused(*a) for a in [("news@shop.example",), ("news@shop.example", "--done", "--expire30"), ("nobody", "--done"), ("a@b@c.example", "--done")]] == ["bad-request"] * 4
+          and run("ruled", "nobody@shop.example", typed=[words])[0]["error"] == "unknown")
+    check("an assistant can see, make, remove and look into no rule, and is asked nothing [RULE-03, CLI-06]",
+          all(h(*c)["error"] == "not-allowed" for c in [("rules",), ("rule", "x@y.example", "--done"), ("rule", "news@shop.example", "--off"), ("ruled", "news@shop.example")]))
+    got, _ = run("rule", "news@shop.example", "--off", typed=[words])
+    check("--off takes the rule away and leaves what it caught where it is [RULE-03]",
+          (got["removed"], got["left"]) == (True, 1) and [r["sender"] for r in run("rules", typed=[words])[0]["rules"]] == ["@promo.example"]
+          and r1 not in inbox() and run("ruled", "news@shop.example", typed=[words])[0]["error"] == "unknown", got)
+    r4 = mail("Weekly deals again", frm="Shop <news@shop.example>")
+    check("and the sender's next mail comes to the Inbox", inbox()[0] == r4)
+    run("done", r4, typed=[words])
+
+    # shutting the assistant out
+    got, _ = run("devices", typed=[words])
+    kinds = sorted(x["kind"] for x in got["holders"])
+    check("devices: the passphrase, the kit and the assistant", kinds == ["assistant", "assistant", "assistant", "kit", "passphrase"], got)
+    hid = [x["id"] for x in got["holders"] if x["kind"] == "assistant" and x["name"] == name][0]
+    got, shown = run("revoke", hid, typed=[words])
+    check("revoking says what it cannot do [KEY-11]", got["ok"] and "may still show the mail it already had" in shown, got)
+    check("and the assistant is out, here too", h("list")["error"] == "no-assistant")
+    fourth = mail("After revoking")
+    check("the owner reads on", inbox()[0] == fourth)
+
+    # wrong passphrases, from several programs at once
+    ps = [subprocess.Popen([MVAULT, "--origin", ORIGIN, "--stdin", "list"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(12)]
+    answers = sorted(json.loads(p.communicate("not the passphrase\n")[0])["error"] for p in ps)
+    check("twelve wrong at once are three tries [KEY-06]", answers == ["wait"] * 9 + ["wrong"] * 3, answers)
+
+    everything = "".join(said)
+    check("no answer ever held the passphrase or the kit [CLI-12]", not any(x in everything for x in [old, new, words, kit, kit2]))
+    log.flush(); logged = open(log.name).read()
+    check("nor did the vault's log hold a word of mail or an address", not any(x in logged for x in ["First light", "first words", "maya@", "owner@", "After the change"]), logged[-500:])
+    os.killpg(server.pid, signal.SIGTERM); server.wait(); server = None
+    check("with no vault there, it says so", run("list", typed=[words])[0]["error"] == "no-connection")
+    stored = b"".join(open(os.path.join(d, f), "rb").read() for d, _, fs in os.walk(tmp) for f in fs if f != "a.pdf")
+    check("what is stored is there to be searched", b"owner@example.com" in stored and len(stored) > 50000, len(stored))
+    check("nothing that is stored holds a passphrase or a kit [KEY-05]", not any(x.encode() in stored for x in [old, new, words, kit, kit2, kit.replace("-", "")]))
+    check("or a word of the mail", not any(x in stored for x in [b"First light", b"first words", b"maya@", b"See the file", b"JVBERi0", b"%PDF-1.4"]))
+    check("nor whom a rule is for", not any(x in stored for x in [b"news@shop.example", b"promo.example"]))
+except Exception as e:
+    check(f"ran to the end ({type(e).__name__}: {e})", False)
+finally:
+    if server: os.killpg(server.pid, signal.SIGTERM); server.wait()
+    for n in helpers: subprocess.run(["security", "delete-generic-password", "-s", f"MailVault assistant {ORIGIN}", "-a", n], capture_output=True)
+    if bad and os.environ.get("KEEP"): print(f"kept: {tmp}")
+    else: shutil.rmtree(tmp, ignore_errors=True)
+print(f"mvault-check: {'all hold' if not bad else f'{bad} FAILED'}")
+sys.exit(1 if bad else 0)

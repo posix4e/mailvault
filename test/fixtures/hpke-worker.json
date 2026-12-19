@@ -1,0 +1,4 @@
+{
+  "what": "RFC 9180 A.3.1's message, keys, info and aad, sealed by src/seal/hpke.ts in the vault's suite (AES-256-GCM). test/workers/hpke.test.ts makes it again; libs/cryptokit opens it.",
+  "sealed": "04a92719c6195d5085104f469a8b9814d5838ff72b60501e2c4466e5e67b325ac98536d7b61a1af4b78e5b7f951c0900be863c403ce65c9bfcb9382657222d18c4518c46e6810fbc55362f7d5995b0f54339d93664ca44e5c74d0f289c4f7983b4781b193de04ad3319f177244de"
+}

@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "mailvault",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "v1",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "reader",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

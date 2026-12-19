@@ -1,0 +1,136 @@
+#!/bin/bash
+# What testers sent from TestFlight: screenshots with a comment, and crashes (App Store Connect's API).
+#
+#   scripts/asc-feedback list            every submission: when, kind, build, device, OS, the comment's first words
+#   scripts/asc-feedback fetch <dir>     each submission into <dir>/<kind>-<id>/: meta.json, body.md (what an issue
+#                                        says), its screenshots (1.png, 2.png, ...) or its crash log (crash.txt)
+#
+# Read only: nothing at Apple is changed. A screenshot is a picture of the app with real mail on it, and a
+# crash log names the device: what `fetch` writes belongs in a private place of your own, never in this
+# public repository's artifacts or issues. The tester's address is not asked for and not written.
+#
+# A screenshot's address expires (Apple says when), so `fetch` downloads at once. FEEDBACK_SKIP may hold ids,
+# one a line, that are already filed: `fetch` leaves them out, and with FEEDBACK_SINCE (a date) what is older.
+#
+# ASC_KEY_ID, ASC_ISSUER_ID and ASC_PRIVATE_KEY (the .p8's text) in the environment; BUNDLE_ID, else
+# com.example.mailvault. The token is made as scripts/asc-builds makes it. Needs curl, jq, openssl, perl.
+set -euo pipefail
+cmd="${1:?list or fetch <dir>}"; arg="${2:-}"
+BUNDLE_ID="${BUNDLE_ID:-com.example.mailvault}"; API=https://api.appstoreconnect.apple.com/v1
+[ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] && [ -n "${ASC_PRIVATE_KEY:-}" ] || { echo "::error::ASC_KEY_ID, ASC_ISSUER_ID or ASC_PRIVATE_KEY is empty"; exit 1; }
+out() { if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then tee -a "$GITHUB_STEP_SUMMARY"; else cat; fi; }
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+(umask 077 && printf '%s\n' "$ASC_PRIVATE_KEY" > "$work/key.p8")
+b64() { base64 | tr -d '\n' | tr '+/' '-_' | tr -d '='; }
+# an ES256 token: the signature as r||s, 32 bytes each, from openssl's DER (as in scripts/asc-builds)
+now=$(date +%s)
+head=$(printf '{"alg":"ES256","kid":"%s","typ":"JWT"}' "$ASC_KEY_ID" | b64)
+claims=$(printf '{"iss":"%s","iat":%d,"exp":%d,"aud":"appstoreconnect-v1"}' "$ASC_ISSUER_ID" "$now" "$((now + 600))" | b64)
+ints=$(printf '%s.%s' "$head" "$claims" | openssl dgst -sha256 -sign "$work/key.p8" | openssl asn1parse -inform DER | awk -F: '/INTEGER/ {print $NF}')
+r=$(printf '%064s' "$(sed -n 1p <<<"$ints")" | tr ' ' 0); s=$(printf '%064s' "$(sed -n 2p <<<"$ints")" | tr ' ' 0)
+[ ${#r} = 64 ] && [ ${#s} = 64 ] || { echo "::error::the signature did not come out as two 32-byte numbers"; exit 1; }
+token="$head.$claims.$(printf '%s%s' "$r" "$s" | perl -ne 'print pack("H*", $_)' | b64)"
+# App Store Connect's answer, or its error said and a failure
+get() {
+  local status
+  status=$(curl -g -sS -o "$work/get.json" -w '%{http_code}' -H "Authorization: Bearer $token" "$1")
+  [ "$status" = 200 ] || { echo "::error::App Store Connect answered $status for ${1%%\?*}: $(jq -c '.errors // .' "$work/get.json" 2>/dev/null | cut -c1-300)" >&2; return 1; }
+  cat "$work/get.json"
+}
+
+app=$(get "$API/apps?filter[bundleId]=$BUNDLE_ID&fields[apps]=bundleId" | jq -r '.data[0].id // empty')
+[ -n "$app" ] || { echo "::error::no app record for $BUNDLE_ID"; exit 1; }
+
+# every submission of one kind, newest first, a JSON line each: id, kind, the attributes kept, the build's number
+FIELDS=createdDate,comment,deviceModel,osVersion,locale,appPlatform,devicePlatform,buildBundleId,build
+all() {
+  local kind="$1" type="$2" extra="$3" url
+  url="$API/apps/$app/$type?include=build&fields[builds]=version&fields[$type]=$FIELDS$extra&sort=-createdDate&limit=200"
+  while [ -n "$url" ]; do
+    get "$url" > "$work/page.json"
+    jq -c --arg kind "$kind" '(.included // [] | map(select(.type == "builds") | {key: .id, value: .attributes.version}) | from_entries) as $b
+      | .data[] | {id, kind: $kind, build: ($b[(.relationships.build.data.id? // "")] // "?"), buildId: (.relationships.build.data.id? // "")}
+        + (.attributes | {createdDate, comment, deviceModel, osVersion, locale, appPlatform, devicePlatform, screenshots})' "$work/page.json"
+    url=$(jq -r '.links.next // empty' "$work/page.json")
+  done
+}
+{ all screenshot betaFeedbackScreenshotSubmissions ",screenshots"; all crash betaFeedbackCrashSubmissions ""; } > "$work/all.jsonl"
+
+# whether each tester group may send feedback at all (a group with it off sends no screenshot)
+groups() {
+  get "$API/apps/$app/betaGroups?fields[betaGroups]=name,isInternalGroup,feedbackEnabled&limit=50" \
+    | jq -r '.data[] | "- group \"\(.attributes.name)\" (\(if .attributes.isInternalGroup then "internal" else "external" end)): feedback \(if .attributes.feedbackEnabled then "on" else "OFF" end)"'
+}
+
+case "$cmd" in
+  list)
+    { echo "### Tester groups"; echo; groups || echo "- the groups could not be read"; echo; } | out
+    {
+      echo "### TestFlight feedback for $BUNDLE_ID: $(wc -l < "$work/all.jsonl" | tr -d ' ') submission(s)"
+      echo
+      echo "| When | Kind | Build | Device | OS | Comment |"
+      echo "|---|---|---|---|---|---|"
+      # a comment is the tester's words about their own mail: its first words only, and never a line break
+      jq -r '[.createdDate // "", .kind, .build, .deviceModel // "", .osVersion // "",
+              ((.comment // "") | gsub("[\\r\\n|]"; " ") | .[0:60])] | "| " + join(" | ") + " |"' "$work/all.jsonl"
+    } | out
+    ;;
+  fetch)
+    [ -n "$arg" ] || { echo "fetch <dir>" >&2; exit 2; }
+    mkdir -p "$arg"
+    n=0
+    while IFS= read -r line; do
+      id=$(jq -r .id <<<"$line"); kind=$(jq -r .kind <<<"$line")
+      if [ -n "${FEEDBACK_SKIP:-}" ] && grep -qxF "$id" <<<"$FEEDBACK_SKIP"; then continue; fi
+      # older than FEEDBACK_SINCE (a date, as Apple writes them: 2026-11-01): another time's, left where it is
+      if [ -n "${FEEDBACK_SINCE:-}" ] && [[ "$(jq -r '.createdDate // ""' <<<"$line")" < "$FEEDBACK_SINCE" ]]; then continue; fi
+      d="$arg/$kind-$id"; mkdir -p "$d"
+      # the build's marketing version, when Apple gives it
+      version=""
+      buildId=$(jq -r .buildId <<<"$line")
+      if [ -n "$buildId" ]; then
+        version=$(get "$API/builds/$buildId/preReleaseVersion?fields[preReleaseVersions]=version" 2>/dev/null | jq -r '.data.attributes.version // empty' || true)
+      fi
+      jq --arg version "$version" 'del(.screenshots, .buildId) + {version: $version}' <<<"$line" > "$d/meta.json"
+      what="none"
+      if [ "$kind" = screenshot ]; then
+        i=0
+        while IFS= read -r url; do
+          [ -n "$url" ] || continue
+          i=$((i + 1))
+          curl -sS --fail -o "$d/$i.png" "$url" || { echo "::warning::a screenshot of $id could not be downloaded (its address may have expired)"; rm -f "$d/$i.png"; i=$((i - 1)); }
+        done < <(jq -r '.screenshots // [] | .[].url // empty' <<<"$line")
+        what="$i screenshot(s), in this run's artifact"
+      else
+        if get "$API/betaFeedbackCrashSubmissions/$id/crashLog?fields[betaCrashLogs]=logText" > "$work/crash.json" 2>/dev/null; then
+          jq -r '.data.attributes.logText // empty' "$work/crash.json" > "$d/crash.txt"
+          what="the crash log, in this run's artifact ($(wc -l < "$d/crash.txt" | tr -d ' ') lines)"
+        else
+          what="no crash log could be read"
+        fi
+      fi
+      {
+        jq -r --arg version "$version" '"**\(.kind)** from TestFlight, \(.createdDate // "?")\n\n" +
+          "- Build: \(if $version == "" then "" else $version + " " end)(\(.build))\n" +
+          "- Device: \(.deviceModel // "?"), \(.devicePlatform // .appPlatform // "?") \(.osVersion // "?")\n" +
+          "- Submission: `\(.id)`\n\n" +
+          "**What the tester wrote**\n\n" + (if (.comment // "") == "" then "_nothing_" else "> " + (.comment | gsub("\n"; "\n> ")) end)' <<<"$line"
+        echo
+        echo "**Attached**: $what."
+        if [ -s "$d/crash.txt" ]; then
+          echo
+          echo "<details><summary>The crash log's first 80 lines</summary>"
+          echo
+          echo '```'
+          head -80 "$d/crash.txt" | sed 's/```/` ` `/g'
+          echo '```'
+          echo
+          echo "</details>"
+        fi
+      } > "$d/body.md"
+      n=$((n + 1))
+    done < "$work/all.jsonl"
+    echo "fetched $n new submission(s) of $(wc -l < "$work/all.jsonl" | tr -d ' ') into $arg" | out
+    ;;
+  *) echo "list or fetch <dir>" >&2; exit 2 ;;
+esac
