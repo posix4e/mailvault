@@ -33,48 +33,44 @@ would be otherwise.
 
 ## The change
 
-Four steps, each its own pull request, in this order. The first two are small and help at once.
+Decided with the owner on 20 December 2026: open only what is on the screen first, then list pieces.
+The search cards cannot draw a list as they are: the vault folds them (lower case, no accents, no
+punctuation) so that they can be compared, and they lack what a row needs to be answered.
 
-### 1. Open only a message's last line
+### A. Open the first screen, and the rest afterwards (this pull request)
 
-In `load`, before the second pass, keep for each message id only its last row line. Marks acknowledged in
-later lines still apply, as `tidied` already works out.
+`load` reads every line without opening anything, keeps each message's last word from the vault, opens
+the Inbox's first 60 rows (`FIRST`), and hands back the rest unopened. `openLater` opens those on a
+thread of its own, 100 at a time, in the Inbox's order and then newest first, and posts them
+(`Host.opened`). A row that waits has `later := true` and shows as on its way, not as damaged.
 
-- Files: `app/App/Perform.lean`, a test beside the journal's tests in `app-tests`.
-- Done when: a journal with ten lines for one message does one open for it, and the held rows are the
-  same as before.
+- No message is opened more than once at a start, however many lines the journal has for it.
+- The thread stops when the device is locked or signed out, and a locked device takes in nothing it
+  posts (KEY-08).
+- Nothing is judged for junk until all are opened: who the owner has written to is read from the rows.
+- A row that changed or went while it waited is left as it is.
+- Lists that need every row (All mail by sender, the Sent list's people) fill in as the rows arrive.
 
-### 2. Make the key once
+What this does not do: the whole of the opening still happens, one row at a time, after the list is up.
+The device is busy in the background for as long as before; it no longer waits for it.
 
-Hold the private key behind a handle made once per ring epoch, and pass the handle to open.
+### B. List pieces
 
-- Files: `libs/cryptokit/native/CryptoKitBridge.swift`, `libs/cryptokit/CryptoKit.lean`, and both
-  bridges (`native/cryptokit_lean.c`; `native/CryptoKitLeanBridge.lean` is on the
-  `testflight/lean-silicon` branch only).
-- Done when: the RFC 9180 vectors still pass and opening 1,000 rows does 1,000 scalar multiplications,
-  not 2,000.
+After the rows have been opened once, keep them as sealed bundles of a few thousand, as search keeps its
+cards in pieces (`lean/Vault/Search.lean`, `openPiece`): one open for the bundle, not one for each row.
+The next start opens the bundle for the newest rows and only the journal lines written after it.
 
-### 3. Keep what was opened, sealed once
+- The bundle holds the envelopes as they are, not folded.
+- It names the journal offset it covers; one that does not open or does not match is ignored and made
+  again. The journal stays the truth.
+- To decide when B is planned in detail: whether the bundle stays on the device, sealed with a key in
+  the Keychain that goes at lock and sign out, or goes to the vault as search's pieces do, so that a new
+  device starts from it too.
 
-After a start has opened its rows, write them as one file sealed with a 256-bit key that lives in the
-Keychain beside the device key (AES-GCM, already in the bridge as `ck_aes_seal`). The next start opens
-that one file and then only the journal lines written after it.
+### Also worth doing, small
 
-- The file names the journal offset it covers. A file that does not open, or does not match, is ignored
-  and written again: the journal stays the truth.
-- Lock and sign out remove the file's key with the rest (KEY-08, KEY-09). A locked device shows nothing.
-- It is left out of backups, as the journal is.
-- Who can read what does not change: a device that is unlocked already holds the key that opens every
-  row.
-
-- Files: `app/App/Perform.lean`, `app/App/Store.lean`, `docs/APP.md`.
-- Done when: a second start does one symmetric open and no HPKE opens for rows it already had.
-
-### 4. Open the rest when it is looked at
-
-Hold only the rows a list is showing, and open others as scrolling, search or an action reaches them.
-This is the largest step and changes how `Held` is kept; it is planned in detail only after step 3 is
-measured, because step 3 may be enough.
+- **Make the key once.** `ck_hpke_open` rebuilds the private key from its 32 bytes at every call; a handle
+  made once for each epoch halves the curve work for A's background thread and for every sync.
 
 ## How LST-21 is shown
 
@@ -87,5 +83,7 @@ measured, because step 3 may be enough.
 ## Still to decide
 
 - **The 2 seconds.** It is a first figure. A journey on a loaded CI machine may need its own allowance.
-- **Whether lean-silicon builds meet it.** Steps 1 to 3 remove most of the opens on either compiler; the
-  app's own 38% is then what is left to compare.
+- **Whether lean-silicon builds meet it.** A takes the opens out of the start on either compiler; reading
+  and parsing the journal is then what is left to compare.
+- **Sender rulings and drafts** are still opened before the list shows. If the owner has many, they are
+  next.

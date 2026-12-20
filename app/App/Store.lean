@@ -101,6 +101,8 @@ structure Row where
   locked : Option (Nat × String) := none
   /-- What a judge made of it; `none`: not judged yet. -/
   verdict : Option Judged := none
+  /-- Not opened yet: at a start only what the screen shows is opened first, and the rest follows (LST-21). -/
+  later : Bool := false
   deriving Inhabited
 
 /-- Nothing to deal with: it went out, and did not come back (RTE-12). -/
@@ -119,7 +121,7 @@ def Row.ofItem? (ring : Vault.Ring) (j : Json) (openIt : Bool := true) : Option 
   return .ok
     { id, seq := (get Nat "seq").getD 0, sent := get String "folder" == some "sent", returned := (get Bool "returned").getD false, boxed := (get Bool "boxed").getD false,
       gmail := (get Bool "gmail").getD false, arrived := ← get Nat "arrived", size := (get Nat "size").getD 0,
-      addresses := (get (List String) "addresses").getD [], env, locked := if env.isSome then none else some (epoch, sealed)
+      addresses := (get (List String) "addresses").getD [], env, locked := if env.isSome then none else some (epoch, sealed), later := !openIt
       marks := { state := if state == "expired" then .expired else .live, done := get Nat "done", snooze := get Nat "snooze", toread := get Nat "toread"
                  junk := get String "junk", kept := (get Bool "kept").getD false, expires := get Nat "expires", left := get Nat "left"
                  cleared := (get Bool "cleared").getD false }
@@ -473,6 +475,16 @@ def Held.wants (h : Held) (r : Row) : Bool :=
 
 -- written out, so that the rows are changed where they are and not copied
 def Held.put (h : Held) (r : Row) : Held := { h with rows := h.rows.insert r.id r, ver := h.ver + 1, touched := (h.ver + 1, r.id) :: noted (h.ver + 1) h.touched }
+/-- Rows that were opened after the start, put where the same rows wait unopened. One that changed or went meanwhile is
+left as it is: what came since is newer than what was read from the journal (LST-21). -/
+def Held.opened (h : Held) (rows : List Row) : Held :=
+  rows.foldl (init := h) fun h r => match h.rows[r.id]? with
+    | some cur => if cur.later && cur.seq == r.seq then h.put { cur with env := r.env, locked := r.locked, verdict := r.verdict, later := false } else h
+    | none => h
+
+/-- How many wait to be opened. -/
+def Held.later (h : Held) : Nat := h.rows.fold (init := 0) fun n _ r => if r.later then n + 1 else n
+
 def Held.drop (h : Held) (id : String) : Held := { h with rows := h.rows.erase id, ver := h.ver + 1, touched := (h.ver + 1, id) :: noted (h.ver + 1) h.touched }
 
 /-- The vault did it, to these messages: the rows take it on at once, so nothing flickers until the log says the same. -/

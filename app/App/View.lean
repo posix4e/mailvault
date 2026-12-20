@@ -32,7 +32,7 @@ def lockedView (m : Model) : H :=
 def rowTitle (r : Row) : String := match r.env with
   | some e => if r.sent then (match e.to with | p :: _ => "To " ++ (if p.name.isEmpty then p.address else p.name) | [] => "Sent")
       else if !e.sender.name.isEmpty then e.sender.name else if !e.sender.address.isEmpty then e.sender.address else "(no sender)"
-  | none => "Could not be opened"
+  | none => if r.later then "…" else "Could not be opened"
 
 def actButton (menu : Bool) (edge : Swipe) (id label symbol : String) (tone : Tone) (msg : Msg) : H :=
   .decorated { swipe := edge, menu, symbol, tone } (.identified id (.button label .plain (some msg)))
@@ -74,7 +74,7 @@ def rowView (m : Model) (r : Row) (k : Marks) : H :=
         some' (!label.isEmpty) (Html.tone .negative (.text label .caption2)) ++
         some' k.toread.isSome (sym "bookmark.fill" (Html.tone .tint (.text "to read" .caption2))) ++
         [ quiet (.text (shortTime m.zone m.now r.arrived) .caption2) ]),
-      .text (match r.env with | some e => if e.subject.isEmpty then "(no subject)" else e.subject | none => "This message was changed or damaged.") .subheadline ] ++
+      .text (match r.env with | some e => if e.subject.isEmpty then "(no subject)" else e.subject | none => if r.later then "" else "This message was changed or damaged.") .subheadline ] ++
     some' ((r.env.map (!·.preview.isEmpty)).getD false) (quiet (.text ((r.env.map (·.preview)).getD "") .caption)) ++
     some' (!marks.isEmpty) (quiet (.text (" · ".intercalate marks) .caption2)) ++
     rowActions m r k
@@ -340,14 +340,14 @@ def messageView (m : Model) (id : String) : H :=
   | some r =>
     let k := m.held.marks r
     let e := r.env.getD default
-    let subject := if r.env.isNone then "Could not be opened" else if e.subject.isEmpty then "(no subject)" else e.subject
+    let subject := if r.later then "Opening…" else if r.env.isNone then "Could not be opened" else if e.subject.isEmpty then "(no subject)" else e.subject
     let people (label : String) (ps : List Person) : List H := some' (!ps.isEmpty) (Html.selectable (.text s!"{label} {", ".intercalate (ps.map who)}" .caption))
     -- the subject stands at the head of the message, whole, and not a second time in the bar, where it would be cut
     .screen "" (if wide m then none else some .close)
       (messageBar m r k ++
        [ .col <|
           [ Html.selectable (.identified "subject" (.text subject .title3)) ] ++
-          (if r.env.isNone then [ .text "This message was changed or cut short where it is stored. The others are not touched." .footnote ] else
+          (if r.later then [] else if r.env.isNone then [ .text "This message was changed or cut short where it is stored. The others are not touched." .footnote ] else
             [ Html.selectable (.identified "sender" (.text (who e.sender) .subheadline)) ] ++
             (match m.letter with | some l => unsubscribeView m l | none => []) ++ ruleLine m r e ++ people "to" e.to ++ people "cc" e.cc ++
             (if e.more == 0 then [] else match m.letter with

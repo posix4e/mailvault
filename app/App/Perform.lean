@@ -184,6 +184,11 @@ structure Kept where
   senders : Senders := {}
   rulings : List Ruling := []
   boxes : List String := []
+  /-- What the vault said of the messages that are held but not opened yet, in the order to open them (LST-21). -/
+  later : Array Json := #[]
+
+/-- How many messages a start opens before it shows its list: more than a screen holds. -/
+def FIRST : Nat := 60
 
 def countsOf (j : Json) : List (String × Nat) := Lst.every.filterMap fun l => (j.getObjValAs? Nat l.key).toOption.map (l.key, ·)
 
@@ -243,7 +248,11 @@ def load (ring : Ring) (now : Nat) : IO Kept := do
       | none => (l.getObjVal? "floor").toOption.isNone
   let lines := match cut with | some f => lines.push (Json.mkObj [("floor", floorJson (some f))]) | none => lines
   let mut k : Kept := {}
+  -- each message's last word from the vault: a start opens no message more than once, and most of them later (LST-21)
+  let mut last : Std.HashMap String Json := {}
   for l in lines do
+    if let some item := (l.getObjVal? "row").toOption then
+      if let some id := (item.getObjValAs? String "id").toOption then last := last.insert id item
     if let some c := (l.getObjVal? "counts").toOption then k := { k with counts := countsOf c }
     else if let some p := (l.getObjVal? "prefs").toOption then k := { k with prefs := prefsOf p }
     -- what a device's check once said, kept here before the vault kept one verdict for every device
@@ -255,12 +264,31 @@ def load (ring : Ring) (now : Nat) : IO Kept := do
     else if let some id := (l.getObjValAs? String "nopaper").toOption then k := { k with papers := k.papers.filter (·.id != id) }
     else if let some p := (l.getObjVal? "paper").toOption then
       if let some p := paperOf? ring p then k := { k with papers := p :: k.papers.filter (·.id != p.id) }
-    else k := { k with held := k.held.line ring l }
+    else k := { k with held := k.held.line ring l (openIt := false) }
+  -- the Inbox's first screen is opened now, and the rest once the list is up, in the Inbox's order and then the others
+  let inbox := (k.held.shown .inbox none now).map (·.1.id)
+  let listed : Std.HashSet String := inbox.foldl (·.insert ·) {}
+  let rest := k.held.rows.fold (init := (#[] : Array (Nat × String))) fun acc id r => if listed.contains id then acc else acc.push (r.arrived, id)
+  let order := inbox ++ (rest.qsort fun a b => a.1 > b.1).map (·.2)
+  let opened := ((order.extract 0 FIRST).toList.filterMap (last[·]?)).filterMap fun j => match Row.ofItem? ring j with | some (.ok r) => some r | _ => none
+  k := { k with held := k.held.opened opened, later := (order.extract FIRST order.size).filterMap (last[·]?) }
   -- acknowledged marks live in the lines after their rows, so it is tidied only when nothing was acknowledged since
   let settled := !(lines.any fun l => (l.getObjVal? "acked").toOption.isSome)
   if (settled && lines.size > 2 * k.held.rows.size + 500) || (settled && keep.isSome) then
     writeWhole ((← root) / "journal") (String.join ((tidied lines k.held).toList.map fun l => l.compress ++ "\n")).toUTF8
   return k
+
+/-- Opens what a start left unopened, some at a time on a thread of its own, and stops when the device is locked or signed
+out: its key is used only while the device is unlocked with it (LST-21, KEY-08). -/
+def openLater (fx : Fx) (ring : Ring) (items : Array Json) : IO Unit := do
+  if items.isEmpty then return
+  discard <| IO.asTask (prio := .dedicated) do
+    let mut i := 0
+    while i < items.size do
+      if (← mine.get).isNone then return
+      let part := (items.extract i (i + 100)).toList.filterMap fun j => match Row.ofItem? ring j with | some (.ok r) => some r | _ => none
+      i := i + 100
+      fx.post (.opened part (i ≥ items.size))
 
 /-! ## The vault -/
 
@@ -705,6 +733,7 @@ def boot (fx : Fx) : IO Unit := do
     fx.post (.desk k.papers k.dropped k.senders)
     fx.post (.sortedBefore k.rulings k.boxes)
     fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce (some k.held) k.counts k.prefs t zone)
+    openLater fx d.ring k.later
   | .error _ => fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce none [] {} t zone)
   if ← (← switch).pathExists then fx.post (.notices true (← shows fx))
   trimBodies
@@ -743,6 +772,7 @@ def unlockHere (fx : Fx) (gen : Nat) (origin passphrase was name : String) : Ask
   fx.post (.desk k.papers k.dropped k.senders)
   fx.post (.sortedBefore k.rulings k.boxes)
   fx.post (.unlocked gen d.id k.held)
+  (openLater fx d.ring k.later : IO _)
   (offerLogin fx : IO _)
 
 /-- The newest mail at once, then the rest of the recent, a page at a time: never the whole archive (LST-02). -/

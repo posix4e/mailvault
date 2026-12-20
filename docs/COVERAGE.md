@@ -3,12 +3,12 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-161 of 194 entries are cited.
+162 of 194 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
 | 2 | 33 | 28 | no |
-| 3 | 52 | 45 | no |
+| 3 | 52 | 46 | no |
 | 4 | 29 | 24 | no |
 | 5 | 50 | 43 | no |
 | 6 | 5 | 0 | no |
@@ -77,7 +77,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | LST-18 | 3 | `scripts/mac-check` |
 | LST-19 | 3 | none |
 | LST-20 | 3 | `app-tests/Core.lean`, `app/Journeys/Edges.lean` |
-| LST-21 | 3 | none |
+| LST-21 | 3 | `app-tests/Core.lean` |
 
 ## SRCH
 

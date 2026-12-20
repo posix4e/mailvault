@@ -95,7 +95,7 @@ def onHost (h : Host) (m : Model) : Step :=
     | none => answered false ({ m with phase := .locked }, [])
     | some held => seek <|
       -- what waited on disk may have gone before the app ended: an Undo does not drop it (BULK-04)
-      let m := { m with phase := .opened, held, tried := held.ops.foldl (fun t o => t.insert o.id) m.tried }
+      let m := { m with phase := .opened, held, opening := held.later > 0, tried := held.ops.foldl (fun t o => t.insert o.id) m.tried }
       -- a device that was closed before its first mail came begins again
       if held.seq == 0 then ({ m with fetching := true }, [.first m.gen]) else reach "opened" m
   | .desk papers dropped senders =>
@@ -189,9 +189,14 @@ def onHost (h : Host) (m : Model) : Step :=
     (m, (if ps.isEmpty || m.phase != .opened then [] else [.keep ps]) ++ cs)
   | .unlocked gen me held =>
     if gen != m.gen || m.phase == .opened then (m, []) else
-    let m := { m with phase := .opened, passphrase := "", busy := "", error := "", me, held, net := .ok, listed := none, circle := none,
+    let m := { m with phase := .opened, passphrase := "", busy := "", error := "", me, held, opening := held.later > 0, net := .ok, listed := none, circle := none,
                       tried := held.ops.foldl (fun t o => t.insert o.id) m.tried }
     seek (if held.seq == 0 then ({ m with fetching := true }, [.first m.gen]) else reach "unlocked" m)
+  | .opened rows whole =>
+    -- a locked device takes nothing in; rows of a vault that was left are not found and change nothing
+    if m.phase != .opened then (m, []) else
+    let m := { m with held := m.held.opened rows, opening := m.opening && !whole }
+    if whole then checkSome (m, []) else (m, [])
   | .failed gen what code advice =>
     if gen != m.gen then (m, []) else
     let m := unreached m code
