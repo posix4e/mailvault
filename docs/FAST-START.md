@@ -18,7 +18,29 @@ Not measured: the same vault on a build made with Clang, and how many lines the 
 against how many messages. Build 161 was compiled with lean-silicon, so the 38% may be larger than it
 would be otherwise.
 
-## Why it is slow
+## What a test with real sealing showed afterwards
+
+`app-tests/Load.lean` now makes 600 really sealed messages with three journal lines each and starts from
+them (20 December 2026, this Mac, built with the usual toolchain):
+
+- the first start, opening 60: 23 ms;
+- the other 540, each once: 95 ms, so about 0.18 ms for an open;
+- the next start, from the one sealed file, opening none: 7 ms.
+
+At that rate 3,000 rows are about half a second, even at ten lines each about five. **Opening the held
+rows does not explain 43 seconds.** Something else that starts with the app opens on the order of a
+hundred thousand sealed things, or the installed build is far slower at each one. Not yet known which.
+What also runs after a start and opens sealed things one at a time, from reading the code:
+
+- `tidyIndex` (`app/App/Perform.lean`): its "once in an hour" is kept in memory, so it runs at every
+  start; up to ten rounds, each opening a page of loose search cards one by one.
+- the first sync after the start, and All mail by sender's counts over the newest 25,000 cards;
+- sender rulings and drafts in the journal.
+
+So what follows makes the list show at once and takes the rows out of the start, which LST-21 asks for,
+but the busy 43 seconds are still to be found.
+
+## Why the rows were slow to show
 
 1. **Every start opens every kept row again.** `load` (`app/App/Perform.lean:232`) reads the journal,
    decides which messages to keep without opening them (the newest 3,000, `KEEP` in
@@ -54,18 +76,21 @@ thread of its own, 100 at a time, in the Inbox's order and then newest first, an
 What this does not do: the whole of the opening still happens, one row at a time, after the list is up.
 The device is busy in the background for as long as before; it no longer waits for it.
 
-### B. List pieces
+### B. What was opened, kept in one sealed file (built)
 
-After the rows have been opened once, keep them as sealed bundles of a few thousand, as search keeps its
-cards in pieces (`lean/Vault/Search.lean`, `openPiece`): one open for the bundle, not one for each row.
-The next start opens the bundle for the newest rows and only the journal lines written after it.
+`rows`, beside the journal: every held message's envelope and findings as they were opened, each beside
+its sealed text as the vault gave it, packed and sealed once (AES-256-GCM) with a key made by HKDF from
+this device's own key. A start reads that one file (`readOpened`), and a message whose sealed text is in
+it is not opened again. `openRest` writes it after it has opened what was missing.
 
-- The bundle holds the envelopes as they are, not folded.
-- It names the journal offset it covers; one that does not open or does not match is ignored and made
-  again. The journal stays the truth.
-- To decide when B is planned in detail: whether the bundle stays on the device, sealed with a key in
-  the Keychain that goes at lock and sign out, or goes to the vault as search's pieces do, so that a new
-  device starts from it too.
+- The envelopes are kept as they are, not folded.
+- No new key is stored: the file's key is nowhere but in the device's key, which leaves the Keychain at
+  lock and sign out, so a locked device cannot read the file (KEY-08). Sign out removes the folder.
+- The journal stays the truth. A file that does not open, or lacks a message, only means that message
+  is opened as before. Mail that came since the file was written is opened after the list is up, and
+  the file is written again.
+- Only held messages are written: what has left the device leaves the file.
+- It stays on the device. Giving it to the vault, so that a new device starts from it, is not done.
 
 ### Also worth doing, small
 

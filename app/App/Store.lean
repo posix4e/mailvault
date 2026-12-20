@@ -108,8 +108,26 @@ structure Row where
 /-- Nothing to deal with: it went out, and did not come back (RTE-12). -/
 def Row.onlySent (r : Row) : Bool := r.sent && !r.returned
 
-/-- What the vault says of a message: a row, or that it is gone. -/
-def Row.ofItem? (ring : Vault.Ring) (j : Json) (openIt : Bool := true) : Option (Except String Row) := do
+/-- What was opened before, by its sealed text as the vault gave it: an envelope, or what a judge found (LST-21). -/
+abbrev Had := Std.HashMap String Json
+
+/-- A message's sealed parts beside what they say, opened here unless `had` has them: its envelope, and what a judge found. -/
+def Row.plain (ring : Vault.Ring) (j : Json) (had : Had := {}) : List (String × Json) := Id.run do
+  let some id := (j.getObjValAs? String "id").toOption | return []
+  let env := do
+    let epoch ← (j.getObjValAs? Nat "epoch").toOption
+    let sealed ← (j.getObjValAs? String "envelope").toOption
+    return (sealed, ← had[sealed]? <|> (Vault.ofBase64? sealed).bind (Vault.openEnvelope ring id epoch))
+  let why := do
+    let v ← (j.getObjVal? "verdict").toOption
+    let sealed ← (v.getObjValAs? String "why").toOption
+    let reasons := had[sealed]? <|> (((Vault.ofBase64? sealed).bind (Vault.openWhy ring id ((v.getObjValAs? Nat "epoch").toOption.getD 0))).map toJson)
+    return (sealed, ← reasons)
+  return env.toList ++ why.toList
+
+/-- What the vault says of a message: a row, or that it is gone. What `had` has is not opened again, and without `openIt`
+nothing else is opened: the row waits (`later`). -/
+def Row.ofItem? (ring : Vault.Ring) (j : Json) (openIt : Bool := true) (had : Had := {}) : Option (Except String Row) := do
   let get (α) [FromJson α] (k : String) : Option α := (j.getObjValAs? α k).toOption
   let id ← get String "id"
   let state ← get String "state"
@@ -117,17 +135,21 @@ def Row.ofItem? (ring : Vault.Ring) (j : Json) (openIt : Bool := true) : Option 
   let epoch ← get Nat "epoch"
   let sealed ← get String "envelope"
   -- `openIt` false: what the vault says of it, to decide whether to keep it, before the slow part
-  let env := if openIt then ((Vault.ofBase64? sealed).bind (Vault.openEnvelope ring id epoch)).bind Env.ofJson? else none
+  let env := (had[sealed]? <|> (if openIt then (Vault.ofBase64? sealed).bind (Vault.openEnvelope ring id epoch) else none)).bind Env.ofJson?
+  -- what a judge found is sealed apart: a row whose envelope was had and whose findings were not still waits
+  let found := ((j.getObjVal? "verdict").toOption.bind fun v => (v.getObjValAs? String "why").toOption).all had.contains
   return .ok
     { id, seq := (get Nat "seq").getD 0, sent := get String "folder" == some "sent", returned := (get Bool "returned").getD false, boxed := (get Bool "boxed").getD false,
       gmail := (get Bool "gmail").getD false, arrived := ← get Nat "arrived", size := (get Nat "size").getD 0,
-      addresses := (get (List String) "addresses").getD [], env, locked := if env.isSome then none else some (epoch, sealed), later := !openIt
+      addresses := (get (List String) "addresses").getD [], env, locked := if env.isSome then none else some (epoch, sealed), later := !openIt && (env.isNone || !found)
       marks := { state := if state == "expired" then .expired else .live, done := get Nat "done", snooze := get Nat "snooze", toread := get Nat "toread"
                  junk := get String "junk", kept := (get Bool "kept").getD false, expires := get Nat "expires", left := get Nat "left"
                  cleared := (get Bool "cleared").getD false }
       verdict := (j.getObjVal? "verdict").toOption.bind fun v => do
         let g (α) [FromJson α] (k : String) : Option α := (v.getObjValAs? α k).toOption
-        let reasons := if openIt then ((g String "why").bind Vault.ofBase64?).bind (Vault.openWhy ring id ((g Nat "epoch").getD 0)) else none
+        let reasons := (g String "why").bind fun w =>
+          (had[w]?.bind fun x => (fromJson? x : Except String (List String)).toOption) <|>
+            (if openIt then (Vault.ofBase64? w).bind (Vault.openWhy ring id ((g Nat "epoch").getD 0)) else none)
         return { level := ← g String "level", how := (g String "how").getD "rules", sure := (g Bool "sure").getD false, reasons := reasons.getD [] } }
 
 /-! ## Lists -/
@@ -608,9 +630,9 @@ def floorJson : Option (Nat × String) → Json
   | some (p, i) => Json.arr #[p, i]
 
 /-- One line's effect. A line this version does not know changes nothing. -/
-def Held.line (ring : Vault.Ring) (h : Held) (j : Json) (openIt : Bool := true) : Held :=
+def Held.line (ring : Vault.Ring) (h : Held) (j : Json) (openIt : Bool := true) (had : Had := {}) : Held :=
   if let some item := (j.getObjVal? "row").toOption then
-    match Row.ofItem? ring item openIt with
+    match Row.ofItem? ring item openIt had with
     | some (.ok r) => h.put r
     | some (.error id) => h.drop id
     | none => h
