@@ -46,14 +46,14 @@ concurrency:
 jobs:
   # An upload without a tag looks for no CI run (ios-release.yml, "A preview"), so it is looked for here.
   tested:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testflight/lean-silicon' || !inputs.upload
+    if: github.ref == 'refs/heads/main' || !inputs.upload
     runs-on: laptop
     timeout-minutes: 5
     permissions:
       actions: read
     steps:
       - name: CI passed on this commit
-        if: inputs.upload && github.ref == 'refs/heads/main'
+        if: inputs.upload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,9 +74,9 @@ jobs:
   release:
     needs: tested
     if: inputs.mac != 'only'
-    uses: LeanNative/leannative/.github/workflows/ios-release.yml@d2fb7383cda369af07ae3e1f74e2888f1cecf81b
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@3eb766956b52a5d5de6f0a753413521ff4a5cdd7
     with:
-      leannative: d2fb7383cda369af07ae3e1f74e2888f1cecf81b
+      leannative: 3eb766956b52a5d5de6f0a753413521ff4a5cdd7
       add-to-build-number: 60
       runs-on: laptop
       linux-runs-on: laptop
@@ -106,9 +106,9 @@ jobs:
   mac:
     needs: [tested, release]
     if: ${{ !cancelled() && inputs.mac != 'no' && needs.tested.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
-    uses: LeanNative/leannative/.github/workflows/ios-release.yml@d2fb7383cda369af07ae3e1f74e2888f1cecf81b
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@3eb766956b52a5d5de6f0a753413521ff4a5cdd7
     with:
-      leannative: d2fb7383cda369af07ae3e1f74e2888f1cecf81b
+      leannative: 3eb766956b52a5d5de6f0a753413521ff4a5cdd7
       platform: macos
       # App Store Connect has builds of the Swift app + prior private-repo builds (up to 159)
       add-to-build-number: 160
