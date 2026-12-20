@@ -258,10 +258,13 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   mail, even if the list refuses. Mail that looks off or like phishing is never written to.
 - **BULK-08** `p9` Any search can act on all its results, up to 25,000.
 - **BULK-09** `p9` The Inbox can be grouped by sender, each with its count and a way to act on everything from it.
+  Senders show as they are counted, the most so far first, under how far the count came. Done all and Unsubscribe on a
+  group act on its counted mail, so they wait for the whole count; everything from a sender does not.
 - **BULK-12** `p9` By sender can also group all mail, not only the Inbox: the newest 25,000 messages that are not Junk,
   expired or the owner's own Sent mail, each sender with how many it sent and how many are still in the Inbox, the most
-  first; a tap shows everything from that sender. Grouping does not keep the rest of the app waiting. An action on either
-  list, or on the sheet a row opens, takes what it changed off both at once, and its Undo puts it back.
+  first; a tap shows everything from that sender. Grouping does not keep the rest of the app waiting, and senders show as
+  they are counted, the most so far first. An action on either list, or on the sheet a row opens, takes what it changed
+  off both at once, and its Undo puts it back; one on a list's counted mail waits for the whole count.
 - **BULK-10** `p9` A large action does not make a device hold more: after 20,000 messages expire at once, it holds
   about as much as before.
 - **BULK-11** `p9` With "Archive in Gmail" on, expiring in bulk also takes the mail out of Gmail's inbox.
