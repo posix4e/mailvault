@@ -140,6 +140,21 @@ def main (args : List String) : IO UInt32 := do
   let ok := other.isEmpty && !shows
   IO.println s!"{if ok then "ok  " else "FAIL"} without this device's key the file says nothing [LST-21, KEY-08]"
   unless ok do bad := bad + 1
+  -- the search words are put together once in an hour, also when the app was ended and started in between (LST-21)
+  let d1 ← MV.tidyDue T0
+  let d2 ← MV.tidyDue (T0 + 60000)
+  MV.tidied'.set 0
+  let d3 ← MV.tidyDue (T0 + 120000)
+  let d4 ← MV.tidyDue (T0 + MV.HOUR + 1)
+  let ok := d1 && !d2 && !d3 && d4
+  IO.println s!"{if ok then "ok  " else "FAIL"} a start within the hour does not put the search words together again [LST-21, SRCH-08]"
+  unless ok do bad := bad + 1
+  MV.began.set (← IO.monoMsNow)
+  MV.note "a part" 12 (some 3)
+  let log := (← IO.FS.readFile (dir / "start.log"))
+  let ok := (log.splitOn "a part: 12 ms, 3").length == 2
+  IO.println s!"{if ok then "ok  " else "FAIL"} what a start did is written with its time and its count, and nothing else [LST-21, SEAL-07]"
+  unless ok do bad := bad + 1
   MV.mine.set none
   let k3 ← MV.load d.ring T0
   MV.openRest d k3 fun _ _ => got.set (0, false)

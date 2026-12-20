@@ -122,6 +122,31 @@ def clear (dir : System.FilePath) : IO Unit := do
   try IO.FS.removeDirAll dir catch _ => pure ()
   IO.FS.createDirAll dir
 
+/-! ## What a start did, and how long each part took (LST-21)
+
+`start.log`, beside the journal, begun anew at each start: for each part, the milliseconds since the start, its name,
+how long it took, and how many things it dealt with. Names are this file's own words and the rest is numbers: nothing
+of any mail is in it (SEAL-07). The same lines go to the standard error, for a start from a terminal. -/
+
+initialize began : IO.Ref Nat ← IO.mkRef 0
+initialize notes : IO.Ref Nat ← IO.mkRef 0
+
+def note (what : String) (took : Nat) (count : Option Nat := none) : IO Unit := do
+  try
+    if (← notes.get) ≥ 400 then return
+    notes.modify (· + 1)
+    let line := s!"{(← IO.monoMsNow) - (← began.get)} {what}: {took} ms" ++ (match count with | some n => s!", {n}" | none => "")
+    IO.eprintln s!"mailvault start: {line}"
+    let h ← IO.FS.Handle.mk ((← root) / "start.log") .append
+    h.putStrLn line
+  catch _ => pure ()
+
+def timed (what : String) (work : IO α) (count : α → Option Nat := fun _ => none) : IO α := do
+  let t ← IO.monoMsNow
+  let a ← work
+  note what ((← IO.monoMsNow) - t) (count a)
+  return a
+
 /-- The lines of the journal, less a last one that was cut short. -/
 def journal : IO (Array Json) := do
   let text ← try IO.FS.readBinFile ((← root) / "journal") catch _ => return #[]
@@ -336,7 +361,7 @@ def openRest (d : Device) (k : Kept) (post : List Row → Bool → IO Unit) : IO
 
 def openLater (fx : Fx) (d : Device) (k : Kept) : IO Unit := do
   unless k.news do return
-  discard <| IO.asTask (prio := .dedicated) (openRest d k fun rows whole => fx.post (.opened rows whole))
+  discard <| IO.asTask (prio := .dedicated) (timed "rows opened afterwards" (openRest d k fun rows whole => fx.post (.opened rows whole)) fun _ => some k.later.size)
 
 /-! ## The vault -/
 
@@ -374,7 +399,7 @@ def server (fx : Fx) (origin : String) (ask : Bool := false) : Ask Server := do
 /-- Runs on a thread of its own. What fails is said with a code and advice, never with an error's own words. -/
 def away (fx : Fx) (gen : Nat) (what : String) (work : Ask Unit) : IO Unit := do
   discard <| IO.asTask (prio := .dedicated) do
-    match ← (try work.run catch _ => pure (.error ⟨"failed", "Something went wrong on this device."⟩)) with
+    match ← timed s!"job {what}" (try work.run catch _ => pure (.error ⟨"failed", "Something went wrong on this device."⟩)) with
     | .ok () => pure ()
     | .error f => if f.code == "revoked" then fx.post .revoked else fx.post (.failed gen what f.code f.advice)
 
@@ -391,6 +416,7 @@ def rowsOf (fx : Fx) (items : Array Json) : Ask (List (Except String Row)) := do
   let some m ← mine.get | return []
   let read (ring : Ring) := items.toList.filterMap (Row.ofItem? ring)
   let rows := read m.device.ring
+  (note "rows from the vault, opened" 0 (some items.size) : IO _)
   let unknown := rows.any fun r => match r with | .ok { locked := some (e, _), .. } => (m.device.ring.at e).isNone | _ => false
   if !unknown then return rows
   let j ← keysOf (← server fx m.origin) m.device
@@ -667,17 +693,28 @@ def searchMail (fx : Fx) (gen token : Nat) (line : String) (zone : Int) (now wan
       return true
     if (← looking.get) == token then tell p true
 
+/-- Whether an hour has passed since the search words were last put together. When that was is kept beside the journal:
+kept only in memory it was forgotten at every start, and every start did the work again (LST-21). A clock that was set
+back does not hold it off. -/
+def tidyDue (t : Nat) : IO Bool := do
+  if (← tidied'.get) == 0 then
+    let kept ← try some <$> IO.FS.readFile ((← root) / "tidied") catch _ => pure none
+    tidied'.set ((kept.bind (·.trimAscii.toString.toNat?)).getD 0)
+  let last ← tidied'.get
+  if last ≤ t && t < last + HOUR then return false
+  tidied'.set t
+  try IO.FS.writeFile ((← root) / "tidied") (toString t) catch _ => pure ()
+  return true
+
 /-- Puts loose search words together when there are many, if that costs the person nothing now (SRCH-08). Once in an hour. -/
 def tidyIndex (fx : Fx) (s : Server) (me : Session) : IO Unit := do
-  let t ← now
-  if t < (← tidied'.get) + HOUR then return
-  tidied'.set t
+  unless ← tidyDue (← now) do return
   discard <| IO.asTask (prio := .dedicated) do
     let c ← IO.wait (← fx.ask "conditions" .null)
     let no (k : String) : Bool := (c.getObjValAs? Bool k).toOption == some false
     if no "expensive" && no "constrained" && no "lowPower" then
       for _ in [0:10] do
-        match ← attempt (tidyCards s me) with
+        match ← timed "search cards put together" (attempt (tidyCards s me)) (fun c => match c with | .got n => some n | .not _ => none) with
         | .got n => if n == 0 then break
         | .not _ => break
 
@@ -759,6 +796,8 @@ def boot (fx : Fx) : IO Unit := do
   IO.FS.createDirAll (home / "bodies")
   discard <| fx.ask "exclude-from-backup" (Json.mkObj [("path", home.toString)])
   folder.set (home, ((← test.get).home.getD (dir "tmp")) / "mailvault-v3-shared")
+  began.set (← IO.monoMsNow)
+  try IO.FS.removeFile (home / "start.log") catch _ => pure ()
   -- what was opened for sharing and left when the app was ended
   clear (← scratch)
   if debug && (← IO.getEnv "MAILVAULT_TEST_RESET").isSome then wipe fx
@@ -777,7 +816,11 @@ def boot (fx : Fx) : IO Unit := do
   match device with
   | .ok d =>
     mine.set (some { origin, device := d })
-    let k ← load d.ring (← now) (← readOpened d.key)
+    let had ← timed "rows kept from before" (readOpened d.key) fun h => some h.size
+    let k ← timed "journal read, rows held" (load d.ring (← now) had) fun k => some k.held.rows.size
+    note "rows left to open afterwards" 0 (some k.later.size)
+    note "senders ruled on, opened" 0 (some k.rulings.length)
+    note "drafts, opened" 0 (some k.papers.length)
     fx.post (.desk k.papers k.dropped k.senders)
     fx.post (.sortedBefore k.rulings k.boxes)
     fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce (some k.held) k.counts k.prefs t zone)
@@ -816,7 +859,8 @@ def unlockHere (fx : Fx) (gen : Nat) (origin passphrase was name : String) : Ask
   -- to the vault it is another device now, and says for itself whether it is told of new mail
   announced.set false
   fx.post (.notices (← (← switch).pathExists) true)
-  let k ← (load d.ring (← now) (← (readOpened d.key : IO _)) : IO _)
+  let k ← (timed "journal read, rows held" (do load d.ring (← now) (← readOpened d.key)) (fun k => some k.held.rows.size) : IO _)
+  (note "rows left to open afterwards" 0 (some k.later.size) : IO _)
   fx.post (.desk k.papers k.dropped k.senders)
   fx.post (.sortedBefore k.rulings k.boxes)
   fx.post (.unlocked gen d.id k.held)
