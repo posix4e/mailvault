@@ -705,8 +705,8 @@ inductive Cmd where
   `Host.finding`, `Host.foundAll`. Nothing comes to be held (BULK-08). -/
   | findQuery (gen token : Nat) (line : String) (zone : Int) (now : Nat)
   /-- All mail by sender, by the cards and what can change about each (`Vault.Bulk.scanSenders`, `Vault.Bulk.bySender`):
-  `Host.groupingAll` and `Host.allSendersSoFar`, then `Host.allSenders`, or `Host.failed` as `group:token`. Nothing comes to be held. A grouping before
-  it stops at its next request (BULK-12). -/
+  `Host.groupingAll` and `Host.allSendersSoFar`, then `Host.allSenders`, or `Host.failed` as `group:token`. Nothing comes
+  to be held. A grouping before it stops at its next request (BULK-12). -/
   | groupAll (gen token : Nat)
   /-- As `leaveFrom`, for messages this device may not hold: their rows are asked for first. -/
   | leaveLast (gen : Nat) (picks : List (String × Around))
