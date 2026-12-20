@@ -756,6 +756,9 @@ def loginNow (fx : Fx) : IO (Option Bool) := do
 /-- There once the owner was asked whether the login starts MailVault, or said so without being asked (WORK-01). -/
 def askedLogin : IO System.FilePath := return (← root) / "asked-login"
 
+/-- There when single-letter keys are off on this device (QCK-01): a setting of this device alone. -/
+def noLetters : IO System.FilePath := return (← root) / "no-letters"
+
 /-- Asks it on a Mac whose login does not start MailVault, if it was never asked. -/
 def offerLogin (fx : Fx) : IO Unit := do
   if (← loginNow fx) == some false && !(← (← askedLogin).pathExists) then fx.post .offerLogin
@@ -839,6 +842,7 @@ def boot (fx : Fx) : IO Unit := do
     openLater fx d k
   | .error _ => fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce none [] {} t zone)
   if ← (← switch).pathExists then fx.post (.notices true (← shows fx))
+  if ← (← noLetters).pathExists then fx.post (.letters false)
   trimBodies
   if idiom == "mac" then
     -- in the Dock only while there is a window; and what the system says of starting at login
@@ -1483,6 +1487,7 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
       IO.FS.writeFile (← askedLogin) ""
       discard <| call fx (Client.Mac.startAtLogin on); fx.post (.login (← loginNow fx))
   | .offered => do IO.FS.writeFile (← askedLogin) ""
+  | .letters on => do if on then (try IO.FS.removeFile (← noLetters) catch _ => pure ()) else IO.FS.writeFile (← noLetters) ""
   | .tellMe gen on => tellMe fx gen on
   | .seeNotices => slow do fx.post (.notices (← (← switch).pathExists) (← shows fx))
   | .answer tags got => slow do for t in tags do discard <| call fx (Client.Push.complete t (if got then .newData else .noData))

@@ -2,6 +2,7 @@ import LeanNative.Native
 import App.Meeting
 import Vault.Search
 import Vault.Bulk
+import App.Command
 
 /-! # The app: what it knows, and what each tap and each answer does
 
@@ -487,6 +488,17 @@ structure Model where
   rules : Option (List Rule) := none
   /-- What the rule on the screen caught: its mark, the messages so far, newest first, and where the next page begins. -/
   ruled : Option (String × Array String × Option String) := none
+  /-- Messages chosen together: by ⌘-click, ⇧-click, x, "Choose all shown", "Select all from here", or Select on a phone
+  (QCK-03). One action on them is one Undo. -/
+  picked : Std.HashSet String := {}
+  /-- The row a ⇧-click counts from, and "Select all from here" when no message is open: the last one chosen. -/
+  anchor : Option String := none
+  /-- A phone's Select: a tap on a row chooses it instead of opening it. -/
+  selecting : Bool := false
+  /-- Single-letter keys, for this device only: e, #, u, j, k and the others (QCK-01). On at first. -/
+  letters : Bool := true
+  /-- ⌘K's bar, while it is up (QCK-04). -/
+  command : Option Command := none
   deriving Inhabited
 
 /-- What a device's judge made of one message, to tell the vault (JUNK-01). `move`: confident spam, to Junk. -/
@@ -591,6 +603,8 @@ inductive Host where
   | allSendersSoFar (gen token : Nat) (senders : List Vault.Bulk.Sender)
   | allSenders (gen token : Nat) (senders : List Vault.Bulk.Sender) (part : Bool)
   | enclosed (id : String) (files : List Vault.Enclosure) (left : String)
+  /-- Whether single-letter keys are off on this device, as it was told last (QCK-01). -/
+  | letters (on : Bool)
   /-- A Debug build's own test, where nobody is there to tap. -/
   | test (what arg : String)
   deriving Inhabited
@@ -657,6 +671,19 @@ inductive Msg where
   | ruleSure
   /-- The page of a list whose request was refused (UNS-09). -/
   | listPageOf (mark : String)
+  /-- Choosing several (QCK-03): one row more or less (⌘-click, x); the rows from the last chosen to this one (⇧-click);
+  every row shown (⌘A); the current row and every row below it (⇧⌘A); none (Esc); a phone's Select. -/
+  | pick (id : String) | pickTo (id : String) | pickAll | pickFromHere | letGo | selectMode
+  /-- That row and every row below it, from its menu. -/
+  | pickFrom (id : String)
+  /-- The chosen rows' bar: Done, Expire (asked first), Unsubscribe from their lists, Everything from their senders. -/
+  | pickedDone | pickedExpire | pickedLeave | pickedEverything
+  /-- Single-letter keys on this device or not (QCK-01). -/
+  | letters (on : Bool)
+  /-- ⌘K's bar (QCK-04): opened; what is typed; the chosen line down or up; Return, or a line clicked; closed. -/
+  | command | commandText (s : String) | commandMove (down : Bool) | commandRun | commandPick (i : Nat) | commandClose
+  /-- Everything a query finds, on the "Everything from…" preview, from ⌘K's bar (QCK-04, BULK-08). -/
+  | findQuery (line : String)
   deriving Inhabited
 
 inductive Cmd where
@@ -733,6 +760,8 @@ inductive Cmd where
   | returnRuled (gen : Nat) (mark sender : String) (ops : List String)
   /-- Opens a list's newest message for its page: `Host.listPage`. -/
   | listPage (gen : Nat) (id : String) (a : Around)
+  /-- Single-letter keys on this device or not, kept on it for the next start (QCK-01). -/
+  | letters (on : Bool)
 
 /-- Never written out: one holds the passphrase. -/
 instance : ToJson Cmd := ⟨fun _ => .null⟩
@@ -1025,7 +1054,9 @@ def clean (m : Model) : Model :=
   { phase := .locked, idiom := m.idiom, now := m.now, zone := m.zone, nonce := m.nonce, next := m.next, gen := m.gen + 1, name := m.name, origin := m.origin,
     fixedOrigin := m.fixedOrigin, me := m.me, login := m.login, bar := m.bar,
     -- a locked device is still told that there is new mail (NTF-01)
-    notices := m.notices, unshown := m.unshown }
+    notices := m.notices, unshown := m.unshown,
+    -- a setting of this device's, kept on it
+    letters := m.letters }
 
 /-- Codes that mean "not now", and nothing about what was asked (ACT-05). -/
 def waits (code : String) : Bool := ["no-connection", "unavailable", "sign-in", "wait"].contains code
