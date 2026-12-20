@@ -8,6 +8,7 @@ One app for iPhone, iPad and Mac, in Lean on LeanNative. The spec says what it m
 | `app/App/Step.lean` | What each tap and each answer does: a message and the model in, the next model and the commands out |
 | `app/App/View.lean`, `Compose.lean`, `SortView.lean`, `BulkView.lean`, `RulesView.lean` | The screens: lists and Settings; the editor and Drafts; junk, senders, boxes and invitations; Everything from…; Rules |
 | `app/App/Bulk.lean`, `Rules.lean` | Everything from a sender, unsubscribing, and rules for future mail |
+| `app/App/Command.lean` | ⌘K's bar: its entries, what it finds as one types, and mail named in it |
 | `app/App/Desk.lean`, `Write.lean` | Drafts as a device holds them, how two devices' are put together, and a message's way out |
 | `app/App/Meeting.lean`, `Sort.lean` | What opening a message finds out, and what is done about it |
 | `app/App/Perform.lean` | The network, the Keychain and the files: the only part that touches anything |
@@ -151,20 +152,47 @@ A rule sends a sender's, or a whole domain's, new mail straight to Done, or to D
 The same app as Mac Catalyst, for both kinds of Mac, in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its
 files are in `~/Library/Containers/com.example.mailvault/Data`, its device key in the Keychain under a service of its own.
 
-**Keys.** The menu "Actions" lists those of what is on the screen.
+**Keys.** The menu "Actions" lists those of what is on the screen. The same keys work on an iPad with a keyboard. A
+letter is a key beside the chord, on the same button (`Html.keys`); "Single-letter keys" in Settings turns the letters off
+on that device alone (a file `no-letters` in the app's folder), and the chords stay (QCK-01). A key with neither ⌘ nor ⌃
+is the field's while one is typed in, so a letter typed into Search or a draft never acts (QCK-02).
 
 | Key | Does | | Key | Does |
 |---|---|---|---|---|
-| ↓ ↑ | Next, previous message | | ⌃⌘A | Done, Not done, Restore |
-| ⇧⌘S | Snooze, Not snoozed | | ⇧⌘L | To read, Not to read |
-| ⇧⌘K | Keep, Not kept | | ⌘⌫ | Expire now |
-| ⌘Z | Undo | | ⇧⌘N | Fetch the mail |
+| ↓ ↑, j k | Next, previous message | | ⌃⌘A, e | Done, Not done, Restore |
+| ⇧⌘S, h | Snooze, Not snoozed | | ⇧⌘L, l | To read, Not to read |
+| ⇧⌘K | Keep, Not kept | | ⌘⌫, # | Expire now (asks first) |
+| u | Everything from this sender… | | x | Choose the open message, or let it go |
+| ⌘A | Choose every row shown | | ⇧⌘A | Select all from here |
+| Return | Open the first message, when none is | | Esc | Let go of the choice, else close the message |
+| ⌘Z, z | Undo (z: Undo all when there is no other) | | ⇧⌘N | Fetch the mail |
 | ⌥⌘P | As text, or formatted | | ⌥⌘I | Images from the web |
 | ⌘S | Save the first attachment | | ⌥⌘S | The whole message as a file |
-| ⌘N | New message | | ⌘F | Search |
-| ⌘R ⇧⌘R | Reply, to all | | ⇧⌘F | Forward |
-| ⇧⌘D | Send | | | |
+| ⌘N, c | New message | | ⌘F, / | Search |
+| ⌘R ⇧⌘R, r a | Reply, to all | | ⇧⌘F, f | Forward |
+| ⌘K | The command bar | | ⇧⌘D | Send |
 | ⌘, | Settings | | ⌘[ | Back |
+
+`#` is written as the character it types, so it is Shift-3 on a US keyboard and whatever types `#` on another
+(LeanNative's shifted keys). ⌘A and ⇧⌘A are keys only while no field is on the screen (no search, no editor, no bar), as
+a field being typed in would otherwise lose its own ⌘A. With rows chosen, e, # and u are the chosen rows' bar's: it comes
+first in the window, so its key is taken before the message's.
+
+**Choosing several** (`picked`, QCK-03). A ⌘-click or x chooses a row or lets it go, a ⇧-click chooses the rows from the
+last chosen to it, ⌘A every row shown, and "Select all from here" (⇧⌘A, or a row's menu) that row and every row below it:
+pure ranges over `Model.shown` (`fromHere`, `between`). A phone has Select, after which a tap chooses. The bar at the
+bottom says "3 chosen" and offers Done, Expire (asked first), "Unsubscribe from N" (the chosen senders that are lists)
+and "Everything from these senders…", one sheet over all of them. Done and Expire go as one action on many
+(`startBulk`), so one Undo takes all of it back (BULK-04). Esc lets go, as do another list, Search and Drafts. Search's
+results are not chosen this way: the bar under a whole search acts on all of them (BULK-08).
+
+**⌘K** (`app/App/Command.lean`, QCK-04). A sheet whose field takes the keyboard as it opens (`Html.autofocus`), with
+about 30 actions and places. `filter` works out the list when the text changes, in `step`; up, down and Return reach the
+list over the field (`Html.keyOverField`), and Escape closes it. Text that names mail, such as "done from:@shop.example",
+"unsub from:news@shop.example" or "from:maya after:2026", is read by `parse` with `Vault.parse` and is the first line:
+one sender opens Everything from that sender, a domain or a list that target, anything else everything the query finds
+(`findQuery`). It only opens the preview; the bar never acts in bulk. The chosen line, like the open message's row, is
+`Html.chosen`, which LeanNative scrolls into view by as little as it takes (QCK-05).
 
 **The icon** says Up to date, Working, Locked, No connection, or what it needs: "Sign in again" or "Gmail must be connected
 again". It knows about Gmail only once Settings has been open, until health is built (stage 7). That line of its menu
