@@ -376,19 +376,39 @@ def groups (rows : List (String × String × String × Nat)) : Array Group :=
   -- each group's ids the newest first, as the vault's Inbox is in that order
   (by'.toArray.map (·.2)).qsort Group.before
 
-/-- The Inbox came from the vault: the senders' own, found by their cards; or all of it to group, up to 25,000. -/
+def GROUPING_INBOX : String := "Grouping the Inbox"
+def GROUPING_ALL : String := "Grouping all mail"
+
+/-- Why Done all and Unsubscribe on an Inbox group wait: they act on the group's mail as counted (BULK-09). -/
+def WAIT_INBOX : String := "Done all and Unsubscribe wait until the whole Inbox is counted."
+
+/-- The Inbox came from the vault: the senders' own, found by their cards; or all of it to group, up to 25,000, if it
+is the grouping asked last. -/
 def onInbox (m : Model) (p : Paging) (rows : List (String × String × String × Nat)) (part : Bool) : Step :=
   match p with
   | .leave id senders =>
     let these : Std.HashSet String := senders.foldl (fun s a => s.insert (Vault.fold a)) {}
     extendBulk { m with net := .ok } id (rows.filterMap fun (i, a, _, _) => if these.contains (Vault.fold a) then some i else none)
   -- kept with All mail chosen meanwhile too: choosing the Inbox again shows it (BULK-12)
-  | .group => ({ m with busy := "", net := .ok, grouped := some (groups rows), groupedPart := part, settled := m.settled.map fun (b, _, t) => (b, [], t) }, [])
+  | .group token =>
+    if token != m.inboxToken then (m, []) else
+    ({ m with busy := if m.busy == GROUPING_INBOX then "" else m.busy, net := .ok, grouped := some (groups rows), groupedPart := part,
+              groupedSoFar := false, settled := m.settled.map fun (b, _, t) => (b, [], t) }, [])
+
+/-- The Inbox so far, while it is paged: shown at once, the most first, in place of what was there. A list grouped again
+forgets what was taken off the one before, as a whole one does (BULK-09). -/
+def onInboxSoFar (m : Model) (token : Nat) (rows : List (String × String × String × Nat)) : Step :=
+  if token != m.inboxToken then (m, []) else
+  ({ m with net := .ok, grouped := some (groups rows), groupedPart := false, groupedSoFar := true,
+            settled := m.settled.map fun (b, _, t) => (b, [], t) }, [])
+
+/-- Whether the Inbox by sender is there to be shown: whole, or still being counted. -/
+def Model.inboxShown (m : Model) : Bool := m.grouped.isSome && (!m.groupedSoFar || m.busy == GROUPING_INBOX)
+
+/-- Whether all mail by sender is there to be shown: whole, or still being counted. -/
+def Model.allShown (m : Model) : Bool := m.allSenders.isSome && (!m.allSendersSoFar || !m.allGrouping.isEmpty)
 
 /-! ## All mail by sender (BULK-12) -/
-
-def GROUPING_INBOX : String := "Grouping the Inbox"
-def GROUPING_ALL : String := "Grouping all mail"
 
 /-- By sender's choice grouped again: the Inbox, a page at a time (BULK-09), not while anything else is busy; or all mail
 by the cards (BULK-12), on a line of its own and not the app's busy one, since it can take a while and nothing else
@@ -400,14 +420,16 @@ def regroup (m : Model) : Step :=
   if m.bySenderAll then
     if !m.allGrouping.isEmpty then (m, []) else
     ({ m with allGrouping := GROUPING_ALL, error := "", allToken := m.next, next := m.next + 1 }, [.groupAll m.gen m.next])
-  else if !m.busy.isEmpty then (m, []) else ({ m with busy := GROUPING_INBOX, error := "" }, [.inbox m.gen .group])
+  else if !m.busy.isEmpty then (m, []) else
+  ({ m with busy := GROUPING_INBOX, error := "", inboxToken := m.next, next := m.next + 1 }, [.inbox m.gen (.group m.next)])
 
-/-- The Inbox, or all mail: the choice is grouped if it was not since the app opened. What the other is grouping goes on,
-and is there when it is chosen again, so going back and forth does not start it over. -/
+/-- The Inbox, or all mail: the choice is grouped if it was not since the app opened, or its count stopped part way.
+What the other is grouping goes on, and is there when it is chosen again, so going back and forth does not start it
+over. -/
 def bySenderMode (m : Model) (all : Bool) : Step :=
   if all == m.bySenderAll then (m, []) else
   let m := { m with bySenderAll := all, error := "" }
-  if (if all then m.allSenders.isNone else m.grouped.isNone) then regroup m else (m, [])
+  if (if all then m.allShown else m.inboxShown) then (m, []) else regroup m
 
 /-- How far grouping all mail has come: cards looked through, and messages counted. -/
 def groupingAll (m : Model) (token looked total counted : Nat) : Step :=
@@ -426,12 +448,24 @@ def Model.heldNames (m : Model) : Std.HashMap String String :=
     | some e => let a := Vault.fold e.sender.address; if e.sender.name.isEmpty || acc.contains a then acc else acc.insert a e.sender.name
     | none => acc
 
+/-- Each sender named as an envelope held here names it. -/
+def Model.named (m : Model) (senders : List Vault.Bulk.Sender) : Array Vault.Bulk.Sender :=
+  let names := m.heldNames
+  senders.toArray.map fun g => { g with name := (names[g.address]?).getD g.name }
+
 /-- All mail by sender came: listened to only if it is the grouping asked last, and kept with the Inbox chosen meanwhile. -/
 def onAllSenders (m : Model) (token : Nat) (senders : List Vault.Bulk.Sender) (part : Bool) : Step :=
   if token != m.allToken then (m, []) else
-  let names := m.heldNames
-  let gs := senders.toArray.map fun g => { g with name := (names[g.address]?).getD g.name }
-  ({ m with allGrouping := "", net := .ok, allSenders := some gs, allSendersPart := part, settled := m.settled.map fun (b, w, _) => (b, w, []) }, [])
+  ({ m with allGrouping := "", net := .ok, allSenders := some (m.named senders), allSendersPart := part, allSendersSoFar := false,
+            settled := m.settled.map fun (b, w, _) => (b, w, []) }, [])
+
+/-- The senders counted so far, while all mail is grouped: shown at once in place of what was there, if it is the
+grouping asked last and still under way. A list grouped again forgets what was taken off the one before, as a whole
+one does (BULK-12). -/
+def onAllSendersSoFar (m : Model) (token : Nat) (senders : List Vault.Bulk.Sender) : Step :=
+  if token != m.allToken || m.allGrouping.isEmpty then (m, []) else
+  ({ m with net := .ok, allSenders := some (m.named senders), allSendersPart := false, allSendersSoFar := true,
+            settled := m.settled.map fun (b, w, _) => (b, w, []) }, [])
 
 /-! ## A search's results (BULK-08) -/
 
@@ -495,6 +529,20 @@ def findResults (m : Model) : Step :=
     let f : Finding := { targets := [], label := s!"“{l.asked}”", token, results := true }
     foundAll { m with next := m.next + 1, finding := some f, error := "" } token hs l.looked l.total (!l.whole)
 
+/-- Done all of an Inbox group, or Unsubscribe and mark done, once the Inbox is counted whole (BULK-09). -/
+def groupAct (msg : Msg) (m : Model) : Step :=
+  match msg with
+  | .groupDone a => match m.grouped.bind fun gs => gs.find? (·.address == a) with
+    -- its Inbox mail leaves the group, and the Inbox of its line in all mail
+    | some g => startSettled m a .done g.ids.toList SPARES (g.ids.foldl (·.insert ·) {}, ({} : Std.HashMap _ _).insert (Vault.fold a) (0, g.ids.size))
+    | none => (m, [])
+  | .groupLeave a => match m.grouped.bind fun gs => gs.find? (·.address == a) with
+    | some g => match g.ids[0]? with
+      | some id => leaveVia m [(id, a)]
+      | none => (m, [])
+    | none => (m, [])
+  | _ => (m, [])
+
 /-- A message of "Everything from…" and the Inbox by sender. -/
 def findStep (msg : Msg) (m : Model) : Step :=
   match msg with
@@ -522,18 +570,11 @@ def findStep (msg : Msg) (m : Model) : Step :=
   | .groupInbox =>
     let m := { m with page := .bySender, mailboxes := false }
     -- all mail is grouped again only when pulled down, since it looks through all of it (BULK-12)
-    if m.bySenderAll && m.allSenders.isSome then (m, []) else regroup m
+    if m.bySenderAll && m.allShown then (m, []) else regroup m
   | .regroup => regroup m
   | .bySenderMode all => bySenderMode m all
-  | .groupDone a => match m.grouped.bind fun gs => gs.find? (·.address == a) with
-    -- its Inbox mail leaves the group, and the Inbox of its line in all mail
-    | some g => startSettled m a .done g.ids.toList SPARES (g.ids.foldl (·.insert ·) {}, ({} : Std.HashMap _ _).insert (Vault.fold a) (0, g.ids.size))
-    | none => (m, [])
-  | .groupLeave a => match m.grouped.bind fun gs => gs.find? (·.address == a) with
-    | some g => match g.ids[0]? with
-      | some id => leaveVia m [(id, a)]
-      | none => (m, [])
-    | none => (m, [])
+  -- both act on the group's mail as counted, and Unsubscribe takes the busy line that the count holds
+  | .groupDone _ | .groupLeave _ => if m.groupedSoFar then ({ m with error := WAIT_INBOX }, []) else groupAct msg m
   | .boxAll a =>
     -- the count is the vault's, so what waits must be there first (OFF-04)
     if m.net != .ok || !m.held.ops.isEmpty then ({ m with error := "Done all needs a connection: the vault counts the box first." }, []) else

@@ -1016,12 +1016,18 @@ def leaveRows (fx : Fx) (gen : Nat) (s : Server) (me : Session) (rows : List (Ro
         if let (_, _, some x) := judged a r e body then out := out ++ [{ id := r.id, who := e.sender.address, offer := x }]
   fx.post (.leaveNow gen out)
 
+/-- How often By sender's list so far is sent to be shown while it is counted, in milliseconds: it is grouped and sorted
+each time, so never for each row, nor more than once a part. -/
+def SO_FAR_EVERY : Nat := 1000
+
 /-- The whole Inbox at the vault, a page at a time, envelopes opened: whose each message is, up to the newest 25,000, and
-whether it stopped there. Nothing comes to be held (BULK-09). -/
-def wholeInbox (fx : Fx) (gen : Nat) : IO Unit := vaulted fx gen "inbox" fun s me _ => do
+whether it stopped there; and what was paged so far, about once a second, to be shown meanwhile. Nothing comes to be
+held (BULK-09). -/
+def wholeInbox (fx : Fx) (gen token : Nat) : IO Unit := vaulted fx gen "inbox" fun s me _ => do
   let mut out : Array (String × String × String × Nat) := #[]
   let mut after : Edge := none
   let mut part := false
+  let mut last ← (IO.monoMsNow : IO _)
   repeat
     let (items, next) ← listPage s me "inbox" after 200
     for r in ← rowsOf fx items do
@@ -1029,7 +1035,10 @@ def wholeInbox (fx : Fx) (gen : Nat) : IO Unit := vaulted fx gen "inbox" fun s m
     after := next
     if next.isNone || items.isEmpty then break
     if out.size ≥ Vault.Bulk.LIMIT then part := true; break
-  fx.post (.inbox gen .group out.toList part)
+    if (← (IO.monoMsNow : IO _)) ≥ last + SO_FAR_EVERY then
+      fx.post (.inboxSoFar gen token out.toList)
+      last ← (IO.monoMsNow : IO _)
+  fx.post (.inbox gen (.group token) out.toList part)
 
 /-- These senders' mail in the Inbox at the vault, by the cards alone: no envelope is opened, nothing comes to be held,
 and however large the Inbox is, all of theirs is found, up to 25,000 (UNS-03). -/
@@ -1046,15 +1055,21 @@ initialize groupingNow : IO.Ref (Option Nat) ← IO.mkRef none
 
 /-- All mail by sender: every card, newest first, and the row of each that may be among the newest 25,000 that count
 (not Junk, expired or Sent), only what can change about it, 200 at a time; saying after each part how far it came, and
-counted by sender. No envelope is opened or fetched, and nothing comes to be held (BULK-12). -/
+counted by sender. The senders counted so far, the most first, are sent after a part at most once a second, a second
+after the last were sorted, so that sorting never holds the count up. No envelope is opened or fetched, and nothing comes
+to be held (BULK-12). -/
 def allSenders (fx : Fx) (gen token : Nat) : IO Unit := do
   groupingNow.set (some token)
   let current : IO Bool := return (← groupingNow.get) == some token && (← mine.get).isSome
+  let last ← IO.mkRef (← IO.monoMsNow)
   vaulted fx gen s!"group:{token}" fun s me _ => do
     try
       let t ← Vault.Bulk.scanSenders s me (← (shelf : IO _)) (told := fun t => do
         unless ← current do return false
         fx.post (.groupingAll gen token t.looked t.total t.counted.size)
+        if (← IO.monoMsNow) ≥ (← last.get) + SO_FAR_EVERY then
+          fx.post (.allSendersSoFar gen token (Vault.Bulk.bySender (← now) t.counted.toList).toList)
+          last.set (← IO.monoMsNow)
         return true)
       if t.done && (← current) then
         fx.post (.allSenders gen token (Vault.Bulk.bySender (← now) t.counted.toList).toList t.capped)
@@ -1155,7 +1170,7 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
   | .looks gen token subjects picks => looksFor fx gen token subjects picks
   | .inbox gen p => match p with
     | .leave b senders => senderInbox fx gen b senders
-    | .group => wholeInbox fx gen
+    | .group token => wholeInbox fx gen token
   | .findQuery gen token line zone t => queryAll fx gen token line zone t
   | .groupAll gen token => allSenders fx gen token
   | .rules gen => vaulted fx gen "rules" fun s me _ => rulesNow fx gen s me

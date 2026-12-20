@@ -138,54 +138,70 @@ def findingSheet (m : Model) : H :=
        [ .button "Close" .cancel (some .findClose), bulkAlert m ])
       (size := .large)
 
-/-- A row's action that is only in its menu. -/
-private def menuItem (id label symbol : String) (tone : Tone) (msg : Msg) : H :=
-  .decorated { menu := true, symbol, tone } (.identified id (.button label .plain (some msg)))
+/-- A row's action that is only in its menu; with no message, shown and not to be pressed. -/
+private def menuItem (id label symbol : String) (tone : Tone) (msg : Option Msg) : H :=
+  .decorated { menu := true, symbol, tone } (.identified id (.button label .plain msg))
 
 /-- By sender's choice: the Inbox, or all mail (BULK-12). -/
 def BY_SENDER : List String := ["Inbox", "All mail"]
 
 /-- The Inbox by sender, the most first, each with its count; a tap shows everything from it (BULK-09). Or all mail by
 sender, each with how many it sent and how many are still in the Inbox; a tap shows everything from it, where it can be
-marked done, unsubscribed from, expired or ruled (BULK-12). -/
+marked done, unsubscribed from, expired or ruled (BULK-12). Either shows its senders as they are counted, the most so
+far first, under the line that says how far it came; what acts on a group's mail as counted waits for the whole count,
+and everything from a sender, which looks through all of it, does not. -/
 def bySenderView (m : Model) : H :=
+  let soFar := m.groupedSoFar
   let row (g : Group) : H :=
     let n := g.ids.size
     .identified s!"sender-{g.address}" <| .col <|
       [ .row [ Html.navigates (.button (if g.name.isEmpty then g.address else g.name) .plain (some (.findFrom g.address))), .spacer,
-               quiet (.text s!"{num n} in the Inbox" .caption) ] ] ++
+               quiet (.text (s!"{num n} in the Inbox" ++ if soFar then " so far" else "") .caption) ] ] ++
       when' (!g.name.isEmpty) (quiet (.text g.address .caption2)) ++
-      [ menuItem s!"group-done-{g.address}" s!"Mark {num n} done" "checkmark" .positive (.groupDone g.address),
-        menuItem s!"group-leave-{g.address}" "Unsubscribe and mark done" "envelope.badge.shield.half.filled" .warning (.groupLeave g.address),
-        menuItem s!"group-find-{g.address}" "Everything from this sender…" "person.crop.rectangle.stack" .standard (.findFrom g.address) ]
+      [ menuItem s!"group-done-{g.address}" (if soFar then "Mark done once all are counted" else s!"Mark {num n} done") "checkmark" .positive
+          (if soFar then none else some (.groupDone g.address)),
+        menuItem s!"group-leave-{g.address}" (if soFar then "Unsubscribe once all are counted" else "Unsubscribe and mark done") "envelope.badge.shield.half.filled" .warning
+          (if soFar then none else some (.groupLeave g.address)),
+        menuItem s!"group-find-{g.address}" "Everything from this sender…" "person.crop.rectangle.stack" .standard (some (.findFrom g.address)) ]
   -- the counts stand on one line with the address, so that what is said is said of that sender
   let allRow (g : Vault.Bulk.Sender) : H :=
-    let counts := s!"{num g.sent} sent" ++ if g.inbox > 0 then s!", {num g.inbox} in the Inbox" else ""
+    let counts := s!"{num g.sent} sent" ++ (if g.inbox > 0 then s!", {num g.inbox} in the Inbox" else "") ++ (if m.allSendersSoFar then ", so far" else "")
     .identified s!"sender-{g.address}" <| .col
       [ Html.navigates (.button (if g.name.isEmpty then g.address else g.name) .plain (some (.findFrom g.address))),
         quiet (.text (if g.name.isEmpty then counts else s!"{g.address} · {counts}") .caption) ]
   let more (total shown : Nat) : List H := when' (total > shown) (quiet (.text s!"and {plural (total - shown) "sender" "senders"} more" .caption))
+  let inboxCounting := m.busy == GROUPING_INBOX
   let inbox : H := match m.grouped with
     | none => if m.busy.isEmpty then .empty "Not grouped yet" "person.2" "Pull down to group the Inbox by sender." [] else .spacer
     | some gs =>
-      if gs.isEmpty then .empty "The Inbox is done" "tray" "Choose All mail above to group the mail already dealt with." [] else
+      if gs.isEmpty && soFar && inboxCounting then .spacer else
+      if gs.isEmpty && !soFar then .empty "The Inbox is done" "tray" "Choose All mail above to group the mail already dealt with." [] else
       let shown := gs.toList.take 200
-      .list [ .section "" (s!"{plural gs.size "sender" "senders"}, the most first. Press long on one for Done all and Unsubscribe." ++
-          if m.groupedPart then s!" Only the newest {num Vault.Bulk.LIMIT} of the Inbox were looked through: everything from a sender finds all of theirs." else "")
+      .list [ .section "" (if soFar then
+            s!"{plural gs.size "sender" "senders"} so far, the most first. " ++
+              (if inboxCounting then WAIT_INBOX else "Counting stopped: pull down to count the whole Inbox.")
+          else s!"{plural gs.size "sender" "senders"}, the most first. Press long on one for Done all and Unsubscribe." ++
+            if m.groupedPart then s!" Only the newest {num Vault.Bulk.LIMIT} of the Inbox were looked through: everything from a sender finds all of theirs." else "")
         (shown.map row ++ more gs.size shown.length) ]
+  let allCounting := !m.allGrouping.isEmpty
   let all : H := match m.allSenders with
     | none => if m.allGrouping.isEmpty then .empty "Not grouped yet" "person.2" "Pull down to group all mail by sender." [] else .spacer
     | some gs =>
-      if gs.isEmpty then .empty "Nothing to group" "tray" "There is no mail outside Junk, Recently expired and Sent." [] else
+      if gs.isEmpty && m.allSendersSoFar && allCounting then .spacer else
+      if gs.isEmpty && !m.allSendersSoFar then .empty "Nothing to group" "tray" "There is no mail outside Junk, Recently expired and Sent." [] else
       let shown := gs.toList.take 200
-      .list [ .section "" s!"{plural gs.size "sender" "senders"}, the most first. A tap shows everything from one, to mark it done, unsubscribe or make a rule."
+      .list [ .section "" (if m.allSendersSoFar then
+            s!"{plural gs.size "sender" "senders"} so far, the most first. A tap shows everything from one, all of it looked through." ++
+              (if allCounting then "" else " Counting stopped: pull down to count all mail again.")
+          else s!"{plural gs.size "sender" "senders"}, the most first. A tap shows everything from one, to mark it done, unsubscribe or make a rule.")
         (shown.map allRow ++ more gs.size shown.length) ]
   .screen "By sender" (some (.page .none))
     ([ .col ([ .identified "by-sender-mode" (.picker "Group" BY_SENDER (if m.bySenderAll then 1 else 0) (fun i => .bySenderMode (i == 1))) ] ++
-        when' (m.bySenderAll && m.allSenders.isSome && m.allSendersPart) (quiet (.text s!"From the newest {num Vault.Bulk.LIMIT} messages, apart from Junk, expired and Sent." .footnote)) ++
+        when' (m.bySenderAll && m.allSenders.isSome && m.allSendersPart && !m.allSendersSoFar) (quiet (.text s!"From the newest {num Vault.Bulk.LIMIT} messages, apart from Junk, expired and Sent." .footnote)) ++
         -- grouping all mail is shown here alone, and the Inbox's grouping only with the Inbox chosen
         when' (m.bySenderAll && !m.allGrouping.isEmpty) (.progress m.allGrouping) ++
-        when' (!m.busy.isEmpty && !(m.bySenderAll && m.busy == GROUPING_INBOX)) (.progress m.busy) ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++ [ doneText m ]) ] ++
+        when' (!m.busy.isEmpty && !(m.bySenderAll && m.busy == GROUPING_INBOX))
+          (.progress (if inboxCounting && soFar then s!"{GROUPING_INBOX}: {num ((m.grouped.getD #[]).foldl (· + ·.ids.size) 0)} counted" else m.busy)) ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++ [ doneText m ]) ] ++
      undoBar m ++
      [ if m.bySenderAll then all else inbox, findingSheet m, leaveAlert m ])
     (onRefresh := some .regroup) (largeTitle := false) (depth := 1)
