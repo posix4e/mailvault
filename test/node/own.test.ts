@@ -116,7 +116,7 @@ describe("scripts/own", () => {
     r.git("commit", "-q", "-m", "ignore");
     const out = r.own(["setup"]);
     expect(out.status).toBe(0);
-    expect(r.git("config", "filter.own.clean").stdout.trim()).toBe("scripts/own clean");
+    expect(r.git("config", "filter.own.clean").stdout.trim()).toMatch(/scripts\/own"; if .* exec "\$f" clean; else exec cat; fi/);
     expect(r.git("config", "filter.own.required").stdout.trim()).toBe("true");
     expect(r.read("a.conf")).toBe(real);
     expect(r.git("status", "--porcelain").stdout).toBe("");
@@ -131,6 +131,11 @@ describe("scripts/own", () => {
     expect(blocked.stderr).toMatch(/leak\.md:1: holds the real value of YOUR_ACCOUNT_ID/);
     r.git("rm", "-q", "--cached", "leak.md");
     expect(r.git("commit", "-q", "--allow-empty", "-m", "Moved to vault.owner.test").status).not.toBe(0);
+    // a new worktree checks out before scripts/own is there: the filter passes files through, with their placeholders
+    const wt = r.git("worktree", "add", "-q", "wt");
+    expect(wt.status, wt.stderr).toBe(0);
+    expect(r.read("wt/a.conf")).toBe(config + "more = 1\n");
+    expect(r.git("-C", "wt", "status", "--porcelain").stdout).toBe("");
   });
 
   it("will not set up a linked worktree, whose config and hooks every worktree shares", () => {
