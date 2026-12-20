@@ -193,6 +193,9 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   cut off or broken mid-word. Every control has a name for VoiceOver.
 - **LST-20** `p3` A vault that has never held mail says so in its Inbox, and names the command that brings
   mail over from v1. Nothing is brought over until the owner runs it.
+- **LST-21** `p3` It starts fast. An unlocked device shows its list within 2 seconds of being opened,
+  however much mail the vault holds and however long the device has been used, with or without a
+  connection. Starting never waits on mail that is not on the screen.
 
 ## SRCH: search
 
