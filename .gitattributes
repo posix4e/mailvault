@@ -1,0 +1,16 @@
+# The files that hold placeholders the owner's builds and deploys need (YOUR_*, *.example.com, com.example.mailvault,
+# 0000… ids). `scripts/own setup` shows them with real values in a clone of one's own and commits the placeholders;
+# CI runs `scripts/own apply` instead. The map of placeholder -> value is never in the repository: README, "Running your own".
+wrangler.jsonc filter=own
+features/wrangler.jsonc filter=own
+app/App/Project.lean filter=own
+app/App/Access.lean filter=own
+app/App/Perform.lean filter=own
+lean/Mvault/Import.lean filter=own
+scripts/guard-config.mjs filter=own
+scripts/mac-check filter=own
+scripts/apple-key.mjs filter=own
+Add[[:space:]]Apple[[:space:]]key.command filter=own
+Connect[[:space:]]my[[:space:]]Gmail.command filter=own
+Import[[:space:]]my[[:space:]]mail.command filter=own
+Turn[[:space:]]on[[:space:]]sending.command filter=own
