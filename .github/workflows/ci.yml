@@ -1,4 +1,14 @@
 name: CI
+# Verifies every push to main and every pull request, puts main on staging, and makes the page of features, which each
+# push to main puts on the features host (features/wrangler.jsonc).
+#
+# This repository's own pushes and pull requests run on the maintainer's self-hosted runners (label `laptop`). A pull
+# request from a fork never reaches them: every self-hosted job has the fork guard below, and `outside` runs instead, on
+# GitHub's runners, with no secret. The verify jobs run the branch's own code (its install scripts, its tests) and so are
+# given nothing worth stealing: no secret, no environment, a token that can only read the repository.
+#
+# The repository holds placeholders (YOUR_*, *.example.com, com.example.mailvault). A job that deploys first hides the
+# real values in its log and then writes them in (`scripts/own mask`, `scripts/own apply`), from the secret OWN_CONFIG.
 on:
   push:
     branches: [main]
@@ -10,7 +20,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  verify:
+  # A fork's pull request: the checks that need no Mac, on GitHub's runners.
+  outside:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,3 +37,171 @@ jobs:
       - run: npm run spec:lint
       - run: npm run typecheck
       - run: npm test
+
+  verify:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: laptop
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run guard
+      - run: npm run spec:lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx wrangler deploy --env staging --dry-run
+      - run: npx wrangler deploy --env="" --dry-run
+
+  # `mvault` against the real Worker, on a throwaway vault on the runner itself.
+  mvault:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: laptop
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # v1's own code is in the history (migrate/build)
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: lake build
+        working-directory: lean
+      - run: lean/.lake/build/bin/mvault selftest
+      - run: lean/.lake/build/bin/invitetest
+      - run: lean/.lake/build/bin/junktest
+      - run: lean/.lake/build/bin/writetest
+      - run: lean/.lake/build/bin/searchtest
+      - run: lean/.lake/build/bin/bulktest
+      - run: scripts/mvault-check
+      - run: scripts/import-check
+
+  # The app: its core's tests, its Mac build tried with nobody there, and the journeys on throwaway simulators.
+  app:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: mvault
+    runs-on: laptop
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: lake build apptest loadtest && .lake/build/bin/apptest && .lake/build/bin/loadtest
+        working-directory: app-tests
+      - run: scripts/journeys
+      - run: scripts/journeys --pad
+      # What this build does, in the journeys' own words and pictures. All of the mail in it is made up.
+      - run: node scripts/features-page.mjs app/ios/build/features
+      - uses: actions/upload-artifact@v4
+        with:
+          name: features-page
+          path: app/ios/build/features
+          if-no-files-found: error
+      - run: scripts/mac-check
+
+  # The page of this push's journeys, public, on the features host. It is its own Worker of static files on a host of its
+  # own (features/wrangler.jsonc): no binding and no secret, and all of its mail is made up.
+  features:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [app]
+    runs-on: laptop
+    timeout-minutes: 10
+    concurrency:
+      group: mailvault-features
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Real values, hidden in the log first
+        env:
+          OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
+        run: scripts/own mask --require && scripts/own apply --require
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: features-page
+          path: features/site
+      - run: test -f features/site/index.html
+      - run: npx wrangler deploy --config features/wrangler.jsonc
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Anyone can open it
+        run: |
+          host=$(node -e 'const { parse } = require("jsonc-parser"); console.log(parse(require("fs").readFileSync("features/wrangler.jsonc", "utf8")).routes[0].pattern)')
+          curl --fail --silent --show-error "https://$host/" | grep -q "<title>MailVault features</title>"
+
+  staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [verify, mvault, app]
+    runs-on: laptop
+    timeout-minutes: 15
+    # The environment holds staging's Cloudflare token. Whoever can deploy the Worker sees
+    # the mail that arrives there, so the token belongs to an environment, not to the repository.
+    environment: staging
+    concurrency:
+      group: mailvault-staging
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Real values, hidden in the log first
+        env:
+          OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
+        run: scripts/own mask --require && scripts/own apply --require
+      - run: npm ci
+      - name: Staging's tables
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npx wrangler d1 migrations apply DB --env staging --remote
+      - name: Deploy to staging
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npx wrangler deploy --env staging
+      - name: Staging answers
+        if: env.CLOUDFLARE_API_TOKEN != '' && vars.STAGING_ORIGIN != ''
+        run: |
+          response=$(curl --fail --silent --show-error "${{ vars.STAGING_ORIGIN }}/health")
+          test "$(printf '%s' "$response" | jq -r .worker)" = mailvault-staging
+
+  # No real value in what was pushed: not in a tracked file, not in the commit message. Pushes only, so a fork never sees
+  # the secret; it names file:line and the placeholder, never the value.
+  own-guard:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Hidden in the log first
+        env:
+          OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
+        run: scripts/own mask --require
+      - name: Nothing real is tracked
+        env:
+          OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
+        run: git log -1 --format=%B | scripts/own guard --require --message -
