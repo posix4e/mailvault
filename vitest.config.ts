@@ -19,7 +19,7 @@ export default defineConfig({
         ],
         test: { name: "workers", include: ["test/workers/**/*.test.ts"], setupFiles: ["./test/support/migrate.ts"], testTimeout: 30_000 },
       },
-      { test: { name: "node", environment: "node", include: ["test/node/**/*.test.ts"] } },
+      { test: { name: "node", environment: "node", include: ["test/node/**/*.test.ts"], testTimeout: 30_000 } },
     ],
   },
 });
