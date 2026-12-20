@@ -285,6 +285,18 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   owner's alone: no assistant sees or makes one.
 - **RULE-04** `p9` A message from a ruled sender says so, with Remove.
 
+## QCK: quick controls
+
+- **QCK-01** `p9` With a keyboard, single letters act on the chosen message, each as its button does: e done, # expire,
+  u everything from, h snooze, l to read, j and k next and previous, x choose, r, a and f reply, to all and forward. The
+  chords stay, and a switch for this device only turns the letters off.
+- **QCK-02** `p9` A letter typed into a field, such as Search or a draft, goes into the field and never acts.
+- **QCK-03** `p9` Several messages can be chosen, one at a time, all shown at once, or the chosen one and all below
+  it. One action on them is one Undo, and Esc lets go of the choice.
+- **QCK-04** `p9` ⌘K finds any action or place by its name. A sender, list or query typed there opens the
+  "Everything from…" preview, and never acts on it directly.
+- **QCK-05** `p9` The chosen row stays in view as the choice moves.
+
 ## LIFE: snooze, keep and expire
 
 - **LIFE-01** `p2` Mail expires 90 days after it arrives, or was sent, unless it is kept. The owner can
