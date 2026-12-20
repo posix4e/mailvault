@@ -1,0 +1,129 @@
+name: App release
+# v3's builds for TestFlight's internal group, started by hand on main: iPhone and iPad, and the Mac when asked.
+#
+#   gh workflow run app-release.yml --ref main                  everything up to the upload; nothing is published
+#   gh workflow run app-release.yml --ref main -f upload=true   the same, then TestFlight
+#   … -f mac=only                                             the Mac's build and not the iPhone's; mac=also makes both
+#
+# A run without upload may be on any branch; an upload is only from main.
+#
+# The version is 0.3.0, above every release of the old app (0.2.33 the last), so TestFlight offers v3 as the current
+# MailVault and installs it where updates are automatic; the old app is picked from the version list. The build number is
+# the workflow's run number (plus add-to-build-number for the Mac). There is no tag and no GitHub release.
+#
+# THE MAC IS UPLOADED ONLY ON THE OWNER'S OWN WORD (docs/history/TESTFLIGHT.md, step 6): the version list above is an iPhone's.
+# docs/APP.md, "The Mac's build", says what it does to the MailVault that is on their Mac today.
+#
+# The steps are LeanNative's ios-release.yml, at the commit app/lake-manifest.json pins. It checks this repository out
+# itself, with its placeholders, and is given no secret but the five below, so the real values come in two ways:
+#   - bundle-id and team-id are the repository variables MAILVAULT_BUNDLE_ID and APPLE_TEAM_ID, because a reusable
+#     workflow's `with:` cannot read secrets. A public repository's run logs show them: LeanNative puts them in the env
+#     of every step, before `prepare` can mask anything. Only LeanNative can end that (optional secrets for the two, and
+#     one for prepare's map); until it does, the owner knows both are public.
+#   - `prepare` runs `scripts/own mask` and `scripts/own apply` after LeanNative's first Lean build and before build-ios,
+#     which builds App again and makes the Xcode project from app/App/Project.lean, so what is archived has the real
+#     values. Its map is the file ~/.config/mailvault/own.json on the runner, a fixed path so the log shows no home
+#     folder: no secret reaches that command. This works on a self-hosted runner that has the file (the `laptop`
+#     runners), and on no GitHub-hosted one. The applied files stay in the runner's work folder until the next checkout.
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Send the build to TestFlight
+        type: boolean
+        default: false
+      mac:
+        description: The Mac's build
+        type: choice
+        options: ["no", also, only]
+        default: "no"
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: app-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  # An upload without a tag looks for no CI run (ios-release.yml, "A preview"), so it is looked for here.
+  tested:
+    if: github.ref == 'refs/heads/main' || !inputs.upload
+    runs-on: laptop
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: CI passed on this commit
+        if: inputs.upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PATH="/opt/homebrew/bin:$PATH"
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&event=push" --jq .total_count)
+          [ "$n" -gt 0 ] || { echo "::error::CI has not passed on $GITHUB_SHA"; exit 1; }
+      # tested in the condition, which the log does not print, rather than in the script's env, which it does
+      - name: The variables are set
+        if: vars.MAILVAULT_BUNDLE_ID == '' || vars.APPLE_TEAM_ID == ''
+        run: |
+          echo "::error::set the repository variables MAILVAULT_BUNDLE_ID and APPLE_TEAM_ID"
+          exit 1
+      - name: The runner has the map
+        run: |
+          [ -f "$HOME/.config/mailvault/own.json" ] || { echo "::error::put the map at ~/.config/mailvault/own.json on this runner"; exit 1; }
+
+  release:
+    needs: tested
+    if: inputs.mac != 'only'
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@b5af1224c71b1c5577d377110e13c883332cab21
+    with:
+      leannative: b5af1224c71b1c5577d377110e13c883332cab21
+      runs-on: laptop
+      linux-runs-on: laptop
+      lean-packages: lean app
+      app-dir: app
+      app-root: App
+      scheme: MailVault
+      # repository variables, not secrets (above): a public repository's run logs show them
+      bundle-id: ${{ vars.MAILVAULT_BUNDLE_ID }}
+      team-id: ${{ vars.APPLE_TEAM_ID }}
+      prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
+      what-to-test: docs/testflight-what-to-test.txt
+      upload: ${{ inputs.upload }}
+      preview-version: ${{ inputs.upload && '0.3.0' || '' }}
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      DEV_CERT_P12: ${{ secrets.DEV_CERT_P12 }}
+      DEV_CERT_P12_PASSWORD: ${{ secrets.DEV_CERT_P12_PASSWORD }}
+
+  # After the iPhone's, never beside it: each puts its signing keychain into the Mac's search list and takes it out again.
+  # It has the same version, and a number of its own.
+  mac:
+    needs: [tested, release]
+    if: ${{ !cancelled() && inputs.mac != 'no' && needs.tested.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@b5af1224c71b1c5577d377110e13c883332cab21
+    with:
+      leannative: b5af1224c71b1c5577d377110e13c883332cab21
+      platform: macos
+      # App Store Connect has builds of the Swift app for the Mac, up to 79, and a Mac app's numbers rise across all versions
+      add-to-build-number: 100
+      runs-on: laptop
+      linux-runs-on: laptop
+      lean-packages: lean app
+      app-dir: app
+      app-root: App
+      scheme: MailVault
+      # repository variables, not secrets (above): a public repository's run logs show them
+      bundle-id: ${{ vars.MAILVAULT_BUNDLE_ID }}
+      team-id: ${{ vars.APPLE_TEAM_ID }}
+      prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
+      what-to-test: docs/testflight-what-to-test.txt
+      upload: ${{ inputs.upload }}
+      preview-version: ${{ inputs.upload && '0.3.0' || '' }}
+    secrets:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+      DEV_CERT_P12: ${{ secrets.DEV_CERT_P12 }}
+      DEV_CERT_P12_PASSWORD: ${{ secrets.DEV_CERT_P12_PASSWORD }}

@@ -11,3 +11,5 @@ migrate/reader/v1/
 migrate/reader/v1.new/
 migrate/reader/.lake/
 migrate/last/
+# the owner's placeholder -> real value map (scripts/own); never committed
+.own.json

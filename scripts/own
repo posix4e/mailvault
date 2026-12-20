@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+// Runs this repository with your own values in place of its placeholders, and keeps them out of what is committed.
+//
+// The map is a JSON object of placeholder -> real value, from OWN_CONFIG (the JSON itself, or a path to it), else .own.json
+// at the top of the repository (ignored by git), else there is none and every command says so and does nothing.
+//
+//   scripts/own setup      this clone: a git filter that shows real values in the files .gitattributes lists and commits
+//                          placeholders, and pre-commit and commit-msg hooks that run guard
+//   scripts/own smudge     stdin -> stdout, placeholder -> real (the filter's checkout side)
+//   scripts/own clean      stdin -> stdout, real -> placeholder (the filter's commit side)
+//   scripts/own apply      rewrites the files .gitattributes gives `filter=own`, placeholder -> real (CI)
+//   scripts/own mask       ::add-mask:: for each real value, so GitHub Actions hides them in logs (only in Actions)
+//   scripts/own guard      fails, naming file:line, when a real value is in what is staged or tracked; --message FILE
+//                          checks a commit message too, and --message - checks stdin (CI gives it `git log -p`)
+//
+// --require makes a command fail, instead of doing nothing, when there is no map. Nothing here prints a real value except
+// mask, whose lines GitHub reads and does not show.
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
+import { dirname, join, resolve, isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseMap, smudge, clean, secrets, findIn } from "./own-lib.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const [cmd, ...args] = process.argv.slice(2);
+const has = (flag) => args.includes(flag);
+const say = (s) => process.stderr.write(`own: ${s}\n`);
+const git = (gitArgs, opts = {}) => execFileSync("git", gitArgs, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, ...opts });
+
+function loadMap() {
+  const env = (process.env.OWN_CONFIG ?? "").trim();
+  if (env.startsWith("{")) return parseMap(env, "OWN_CONFIG");
+  if (env) {
+    const path = isAbsolute(env) ? env : resolve(process.cwd(), env);
+    if (!existsSync(path)) throw new Error(`OWN_CONFIG names a file that is not there`);
+    return parseMap(readFileSync(path, "utf8"), "the file OWN_CONFIG names");
+  }
+  const local = join(ROOT, ".own.json");
+  if (existsSync(local)) return parseMap(readFileSync(local, "utf8"), ".own.json");
+  return null;
+}
+
+/** The tracked files .gitattributes gives filter=own. */
+function filtered() {
+  const files = git(["ls-files", "-z"]);
+  if (!files) return [];
+  const out = execFileSync("git", ["check-attr", "-z", "--stdin", "filter"], { cwd: ROOT, input: files, encoding: "utf8", maxBuffer: 1 << 28 });
+  const f = out.split("\0");
+  const list = [];
+  for (let i = 0; i + 2 < f.length; i += 3) if (f[i + 2] === "own") list.push(f[i]);
+  return list;
+}
+
+function guard(map) {
+  const found = [];
+  for (const { name, value } of secrets(map)) {
+    const r = spawnSync("git", ["grep", "--cached", "-z", "-n", "-a", "-i", "-F", "-e", value], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 });
+    if (r.status === 1) continue;
+    if (r.status !== 0) throw new Error(`git grep failed: ${r.stderr.trim()}`);
+    for (const line of r.stdout.split("\n")) {
+      const [path, n] = line.split("\0");
+      if (path && n) found.push(`${path}:${n}: holds the real value of ${name}`);
+    }
+  }
+  const message = args[args.indexOf("--message") + 1];
+  if (has("--message") && message) {
+    const text = message === "-" ? readFileSync(0, "utf8") : readFileSync(message, "utf8");
+    const where = message === "-" ? "stdin" : "the commit message";
+    for (const [name, n] of findIn(text, map)) found.push(`${where}:${n}: holds the real value of ${name}`);
+  }
+  if (found.length) {
+    for (const f of found) console.error(f);
+    console.error(`own: ${found.length} real value(s) in what would be committed. Put the placeholder back (scripts/own clean).`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log("own: no real value in what is staged or tracked");
+}
+
+const HOOK_MARK = "# made by scripts/own setup";
+function hook(dir, name, body) {
+  const path = join(dir, name);
+  if (existsSync(path) && !readFileSync(path, "utf8").includes(HOOK_MARK)) {
+    console.log(`left ${path} alone: it is not one this made. Add to it: ${body}`);
+    return false;
+  }
+  writeFileSync(path, `#!/bin/sh\n${HOOK_MARK}\n${body}\n`);
+  chmodSync(path, 0o755);
+  console.log(`wrote ${path}`);
+  return true;
+}
+
+function setup(map) {
+  const gitDir = resolve(ROOT, git(["rev-parse", "--git-dir"]).trim());
+  const common = resolve(ROOT, git(["rev-parse", "--git-common-dir"]).trim());
+  if (gitDir !== common) {
+    console.error("own: this is a linked worktree, whose config and hooks are the whole repository's (every worktree's).");
+    console.error("own: run setup in a clone of its own; here `scripts/own apply` shows the real values without a filter.");
+    process.exit(1);
+  }
+  for (const [k, v] of [["filter.own.clean", "scripts/own clean"], ["filter.own.smudge", "scripts/own smudge"], ["filter.own.required", "true"]]) {
+    git(["config", "--local", k, v]);
+    console.log(`git config --local ${k} "${v}"`);
+  }
+  const hooksPath = spawnSync("git", ["config", "core.hooksPath"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
+  const hooks = hooksPath ? resolve(ROOT, hooksPath) : resolve(ROOT, git(["rev-parse", "--git-path", "hooks"]).trim());
+  mkdirSync(hooks, { recursive: true });
+  hook(hooks, "pre-commit", 'exec "$(git rev-parse --show-toplevel)/scripts/own" guard');
+  hook(hooks, "commit-msg", 'exec "$(git rev-parse --show-toplevel)/scripts/own" guard --message "$1"');
+  // the files as checked out still have placeholders: those not changed since are given the real values now
+  let n = 0;
+  for (const f of filtered()) {
+    const p = join(ROOT, f);
+    if (!existsSync(p)) continue;
+    const now = readFileSync(p, "utf8");
+    const staged = git(["show", `:${f}`]);
+    if (now !== staged) {
+      console.log(`left ${f} as it is: it has changes of yours`);
+      continue;
+    }
+    const real = smudge(now, map);
+    if (real === now) continue;
+    writeFileSync(p, real);
+    // git goes by the size it recorded at checkout: adding the file runs the clean filter, which gives the same blob,
+    // and records the new size, so the file does not show as changed
+    git(["add", "--", f]);
+    if (spawnSync("git", ["diff", "--cached", "--quiet", "--", f], { cwd: ROOT }).status !== 0) {
+      git(["reset", "-q", "--", f]);
+      writeFileSync(p, now);
+      console.log(`left ${f} with its placeholders: the clean filter did not give back what is committed`);
+      continue;
+    }
+    n++;
+  }
+  console.log(`real values in ${n} file(s); git status stays clean, and commits keep the placeholders`);
+}
+
+function apply(map) {
+  const files = filtered();
+  let n = 0;
+  for (const f of files) {
+    const p = join(ROOT, f);
+    if (!existsSync(p)) continue;
+    const before = readFileSync(p, "utf8");
+    const after = smudge(before, map);
+    if (after !== before) writeFileSync(p, after), n++, console.log(`applied: ${f}`);
+  }
+  console.log(`own: real values in ${n} of ${files.length} file(s) that .gitattributes lists`);
+}
+
+try {
+  const commands = ["setup", "smudge", "clean", "apply", "mask", "guard"];
+  if (!commands.includes(cmd)) {
+    console.error(`usage: scripts/own ${commands.join("|")} [--require] [--message FILE]`);
+    process.exit(2);
+  }
+  const map = loadMap();
+  if (!map) {
+    if (cmd === "smudge" || cmd === "clean") process.stdout.write(readFileSync(0));
+    else say(`no map (OWN_CONFIG, or .own.json at ${ROOT}): ${cmd} does nothing`);
+    // exitCode, not exit(): on macOS a pipe is written asynchronously, and exit() would cut what is still to go (64 KB)
+    process.exitCode = has("--require") ? 1 : 0;
+  } else if (cmd === "smudge") process.stdout.write(smudge(readFileSync(0, "utf8"), map));
+  else if (cmd === "clean") process.stdout.write(clean(readFileSync(0, "utf8"), map));
+  else if (cmd === "apply") apply(map);
+  else if (cmd === "guard") guard(map);
+  else if (cmd === "setup") setup(map);
+  else if (cmd === "mask") {
+    if (process.env.GITHUB_ACTIONS !== "true") {
+      say("mask prints the values for GitHub Actions to hide, so it runs only there");
+      process.exit(1);
+    }
+    for (const { value } of secrets(map)) console.log(`::add-mask::${value}`);
+  }
+} catch (e) {
+  say(e.message);
+  process.exitCode = 1;
+}

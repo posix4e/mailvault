@@ -1,0 +1,57 @@
+name: Deploy
+# The vault, the Worker `mailvault-v3`. By hand, from main, and only a commit that CI has passed:
+#
+#   gh workflow run deploy.yml --ref main
+#
+# Whoever can deploy can read the mail that arrives from then on, so no push does it by itself. The account, the host, the
+# Access team and audience and the database come from the secret OWN_CONFIG (`scripts/own`); the repository holds
+# placeholders for them.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mailvault-v3
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: laptop
+    timeout-minutes: 15
+    steps:
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PATH="/opt/homebrew/bin:$PATH"
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&event=push" --jq .total_count)
+          [ "$n" -gt 0 ] || { echo "::error::CI has not passed on $GITHUB_SHA"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Real values, hidden in the log first
+        env:
+          OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
+        run: scripts/own mask --require && scripts/own apply --require
+      - run: npm ci
+      - run: npm run guard
+      - name: Its tables, which are only ever added to
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler d1 migrations apply DB --env="" --remote
+      - run: npx wrangler deploy --env=""
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: It answers, behind Access
+        run: |
+          host=$(node -e 'const { parse } = require("jsonc-parser"); console.log(parse(require("fs").readFileSync("wrangler.jsonc", "utf8")).routes[0].pattern)')
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "https://$host/api/vault")" = 401
+      # the applied files hold real values: not left in the runner's work folder until the next checkout
+      - name: Placeholders back
+        if: always()
+        run: git rev-parse --git-dir >/dev/null 2>&1 || exit 0; git checkout -- . && git clean -ffdq -e node_modules
