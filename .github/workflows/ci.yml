@@ -86,7 +86,14 @@ jobs:
       - run: lean/.lake/build/bin/searchtest
       - run: lean/.lake/build/bin/bulktest
       - run: scripts/mvault-check
-      - run: scripts/import-check
+      # The import from v1 is tried only where migrate/build names a v1 commit: v1's history is not in this repository.
+      - name: import-check
+        run: |
+          if grep -qx 'V1=YOUR_V1_COMMIT' migrate/build; then
+            echo "::notice::import-check skipped: migrate/build names no v1 commit, and v1 is not part of this repository"
+          else
+            scripts/import-check
+          fi
 
   # The app: its core's tests, its Mac build tried with nobody there, and the journeys on throwaway simulators.
   app:
