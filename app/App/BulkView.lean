@@ -156,23 +156,24 @@ def bySenderView (m : Model) : H :=
     let n := g.ids.size
     .identified s!"sender-{g.address}" <| .col <|
       [ .row [ Html.navigates (.button (if g.name.isEmpty then g.address else g.name) .plain (some (.findFrom g.address))), .spacer,
-               quiet (.text (s!"{num n} in the Inbox" ++ if soFar then " so far" else "") .caption) ] ] ++
+               quiet (.text s!"{num n} in the Inbox" .caption) ] ] ++
       when' (!g.name.isEmpty) (quiet (.text g.address .caption2)) ++
       [ menuItem s!"group-done-{g.address}" (if soFar then "Mark done once all are counted" else s!"Mark {num n} done") "checkmark" .positive
           (if soFar then none else some (.groupDone g.address)),
         menuItem s!"group-leave-{g.address}" (if soFar then "Unsubscribe once all are counted" else "Unsubscribe and mark done") "envelope.badge.shield.half.filled" .warning
           (if soFar then none else some (.groupLeave g.address)),
         menuItem s!"group-find-{g.address}" "Everything from this sender…" "person.crop.rectangle.stack" .standard (some (.findFrom g.address)) ]
-  -- the counts stand on one line with the address, so that what is said is said of that sender
+  -- the counts stand on one line with the address, so that what is said is said of that sender; that they are so far is
+  -- said above the list, not on each row
   let allRow (g : Vault.Bulk.Sender) : H :=
-    let counts := s!"{num g.sent} sent" ++ (if g.inbox > 0 then s!", {num g.inbox} in the Inbox" else "") ++ (if m.allSendersSoFar then ", so far" else "")
+    let counts := s!"{num g.sent} sent" ++ (if g.inbox > 0 then s!", {num g.inbox} in the Inbox" else "")
     .identified s!"sender-{g.address}" <| .col
       [ Html.navigates (.button (if g.name.isEmpty then g.address else g.name) .plain (some (.findFrom g.address))),
         quiet (.text (if g.name.isEmpty then counts else s!"{g.address} · {counts}") .caption) ]
   let more (total shown : Nat) : List H := when' (total > shown) (quiet (.text s!"and {plural (total - shown) "sender" "senders"} more" .caption))
-  let inboxCounting := m.busy == GROUPING_INBOX
+  let inboxCounting := m.inboxGrouping
   let inbox : H := match m.grouped with
-    | none => if m.busy.isEmpty then .empty "Not grouped yet" "person.2" "Pull down to group the Inbox by sender." [] else .spacer
+    | none => if m.busy.isEmpty && !inboxCounting then .empty "Not grouped yet" "person.2" "Pull down to group the Inbox by sender." [] else .spacer
     | some gs =>
       if gs.isEmpty && soFar && inboxCounting then .spacer else
       if gs.isEmpty && !soFar then .empty "The Inbox is done" "tray" "Choose All mail above to group the mail already dealt with." [] else
@@ -200,8 +201,10 @@ def bySenderView (m : Model) : H :=
         when' (m.bySenderAll && m.allSenders.isSome && m.allSendersPart && !m.allSendersSoFar) (quiet (.text s!"From the newest {num Vault.Bulk.LIMIT} messages, apart from Junk, expired and Sent." .footnote)) ++
         -- grouping all mail is shown here alone, and the Inbox's grouping only with the Inbox chosen
         when' (m.bySenderAll && !m.allGrouping.isEmpty) (.progress m.allGrouping) ++
-        when' (!m.busy.isEmpty && !(m.bySenderAll && m.busy == GROUPING_INBOX))
-          (.progress (if inboxCounting && soFar then s!"{GROUPING_INBOX}: {num ((m.grouped.getD #[]).foldl (· + ·.ids.size) 0)} counted" else m.busy)) ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++ [ doneText m ]) ] ++
+        when' (!m.bySenderAll && inboxCounting)
+          (.progress (if m.inboxCounted > 0 then s!"{GROUPING_INBOX}: {num m.inboxCounted} counted" else GROUPING_INBOX)) ++
+        -- the Inbox's grouping holds the busy line too, but says so above, and goes on when another action takes it
+        when' (!m.busy.isEmpty && m.busy != GROUPING_INBOX) (.progress m.busy) ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++ [ doneText m ]) ] ++
      undoBar m ++
      [ if m.bySenderAll then all else inbox, findingSheet m, leaveAlert m ])
     (onRefresh := some .regroup) (largeTitle := false) (depth := 1)

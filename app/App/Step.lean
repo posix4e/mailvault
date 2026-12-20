@@ -166,7 +166,7 @@ def onHost (h : Host) (m : Model) : Step :=
     ({ m with finding := m.finding.map fun f => if f.token == token then ({ f with subjects, offers, wrong, looksIn := true } : Finding).ways m else f }, [])
   | .inbox gen p rows part => fresh m gen fun m => onInbox m p rows part
   | .groupingAll gen token looked total counted => fresh m gen fun m => groupingAll m token looked total counted
-  | .inboxSoFar gen token rows => fresh m gen fun m => onInboxSoFar m token rows
+  | .inboxSoFar gen token gs counted => fresh m gen fun m => onInboxSoFar m token gs counted
   | .allSendersSoFar gen token senders => fresh m gen fun m => onAllSendersSoFar m token senders
   | .allSenders gen token senders part => fresh m gen fun m => onAllSenders m token senders part
   | .enclosed id files left =>

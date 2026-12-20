@@ -224,6 +224,10 @@ def sheet (m : Model) (ts : List Vault.Bulk.Target) (label : String) (hits : Lis
   let (c, cc) := play b [.host (.looks b.gen t ["Sale"] offers 0)]
   (c, ca ++ cb ++ cc)
 
+/-- The Inbox's senders so far, as the grouping sends them while it pages (BULK-09). -/
+def soFarIn (m : Model) (token : Nat) (rows : List (String × String × String × Nat)) : Msg :=
+  .host (.inboxSoFar m.gen token (groups rows) rows.length)
+
 def findTests : T Unit := do
   let news := Vault.Bulk.Target.ofAddress "news@shop.example"
   let inbox : Vault.Bulk.Marks := {}
@@ -626,9 +630,12 @@ def viewTests : T Unit := do
   check "Mark done on an Inbox group takes its mail out of the Inbox of its line in All mail too, and its Undo brings the group back [BULK-09, BULK-12]"
     (groupOf d1 "news@shop.example" == none && inboxOf d1 "news@shop.example" == some 0
       && groupOf (play d1 [.bulkUndo (bidOf d1)]).1 "news@shop.example" == some 700 && inboxOf (play d1 [.bulkUndo (bidOf d1)]).1 "news@shop.example" == some 42)
-  check "grouping all mail is not started twice at once, and pulling down groups again what is on the screen [BULK-12]"
+  let again := (play h5 [.host (.inbox h5.gen (.group h5.inboxToken) vaultInbox false), .regroup]).1
+  check "grouping all mail is not started twice at once, and pulling down groups again what is on the screen, from none, so that the list before is not shown whole with its actions on [BULK-12, BULK-09]"
     ((play h3' [.regroup]).2.isEmpty && (play h3' [.groupInbox]).2.isEmpty && (play h4 [.regroup]).2.any (fun c => c matches .groupAll ..)
-      && (inboxAsked (play h5 [.host (.inbox h5.gen (.group h5.inboxToken) [] false), .regroup]).2 matches [.group _]) && (play h6 [.groupInbox]).2.isEmpty)
+      && (play h4 [.regroup]).1.allSenders.isNone && !says (play h4 [.regroup]).1 "2,219 sent" && says (play h4 [.regroup]).1 "Grouping all mail"
+      && (inboxAsked (play h5 [.host (.inbox h5.gen (.group h5.inboxToken) [] false), .regroup]).2 matches [.group _]) && (play h6 [.groupInbox]).2.isEmpty
+      && again.grouped.isNone && again.inboxGrouping && !says again "Mark 700 done" && says again "Grouping the Inbox" && !says again "Not grouped yet")
   -- senders as they are counted: lists so far, each in place of the last, then the whole one (BULK-12, BULK-09)
   let soFar1 : List Vault.Bulk.Sender := [{ address := "friend@club.example", sent := 3, newest := T0 - DAY }, { address := "news@shop.example", sent := 2, inbox := 1, newest := T0 }]
   let soFar2 : List Vault.Bulk.Sender := [{ address := "news@shop.example", sent := 900, inbox := 20, newest := T0 }, { address := "friend@club.example", sent := 3, newest := T0 - DAY }]
@@ -638,9 +645,9 @@ def viewTests : T Unit := do
   let before (x : Model) (a b : String) : Bool := (((seen x).splitOn a).headD "").length < (((seen x).splitOn b).headD "").length
   check "All mail shows its senders as they are counted, the most so far first, under the line that says how far it came; each list so far takes the place of the last, and the whole one the place of those [BULK-12]"
     (p1.allSendersSoFar && !p1.allGrouping.isEmpty && (p1.allSenders.map (·.size)) == some 2 && says p1 "2 senders so far, the most first"
-      && says p1 "\"3 sent, so far\"" && says p1 "news@shop.example · 2 sent, 1 in the Inbox, so far" && before p1 "\"3 sent, so far" "2 sent, 1 in the Inbox"
+      && says p1 "\"3 sent\"" && says p1 "news@shop.example · 2 sent, 1 in the Inbox\"" && before p1 "\"3 sent\"" "2 sent, 1 in the Inbox"
       && before p1 "Grouping all mail: 600 counted" "senders so far" && !says p1 "From the newest"
-      && ((p2.allSenders.bind (·[0]?)).map (·.sent)) == some 900 && says p2 "news@shop.example · 900 sent, 20 in the Inbox, so far"
+      && ((p2.allSenders.bind (·[0]?)).map (·.sent)) == some 900 && says p2 "news@shop.example · 900 sent, 20 in the Inbox\""
       && says p2 "Grouping all mail: 903 counted" && (p2.allSenders.map (·.size)) == some 2
       && !p3.allSendersSoFar && p3.allGrouping.isEmpty && says p3 "news@shop.example · 2,219 sent, 42 in the Inbox\"" && !says p3 "so far"
       && says (play p2 [.host (.allSenders h3.gen t gsAll true)]).1 "From the newest 25,000 messages")
@@ -650,25 +657,25 @@ def viewTests : T Unit := do
       && (play (failed h3' t) [.host (.allSendersSoFar h3.gen t soFar1)]).1.allSenders.isNone)
   let stopped := { (play p1 [.host (.failed p1.gen s!"group:{t}" "no-connection" "")]).1 with net := .ok }
   check "a count that stopped part way says so, keeps what it counted, and is counted again when pulled down or chosen again [BULK-12]"
-    (stopped.allSendersSoFar && says stopped "Counting stopped: pull down to count all mail again." && says stopped "\"3 sent, so far\""
+    (stopped.allSendersSoFar && says stopped "Counting stopped: pull down to count all mail again." && says stopped "\"3 sent\""
       && ((play stopped [.regroup]).2.any fun c => c matches .groupAll ..)
       && ((play stopped [.bySenderMode false, .bySenderMode true]).2.any fun c => c matches .groupAll ..))
   let partA := [(hexId 5000, "friend@club.example", "Pal", T0 - HOUR), (hexId 1, "news@shop.example", "Shop", T0)]
   let it := h1.inboxToken
-  let i2 := (play h1 [.host (.inboxSoFar h1.gen it partA)]).1
-  let i3 := (play i2 [.host (.inboxSoFar h1.gen it (vaultInbox.take 400))]).1
+  let i2 := (play h1 [soFarIn h1 it partA]).1
+  let i3 := (play i2 [soFarIn h1 it (vaultInbox.take 400)]).1
   let i4 := (play i3 [.host (.inbox h1.gen (.group it) vaultInbox false)]).1
   check "the Inbox shows its senders as they are counted, the most so far first, under how many were counted; each list so far takes the place of the last, and the whole one the place of those [BULK-09]"
     (i2.groupedSoFar && i2.busy == GROUPING_INBOX && (i2.grouped.map (·.size)) == some 2 && says i2 "2 senders so far, the most first"
-      && says i2 "\"1 in the Inbox so far" && says i2 "Grouping the Inbox: 2 counted" && before i2 "Grouping the Inbox: 2 counted" "senders so far"
-      && (i3.grouped.map fun gs => gs.toList.map fun g => (g.address, g.ids.size)) == some [("news@shop.example", 400)] && says i3 "400 in the Inbox so far"
+      && says i2 "\"1 in the Inbox\"" && says i2 "Grouping the Inbox: 2 counted" && before i2 "Grouping the Inbox: 2 counted" "senders so far"
+      && (i3.grouped.map fun gs => gs.toList.map fun g => (g.address, g.ids.size)) == some [("news@shop.example", 400)] && says i3 "\"400 in the Inbox\""
       && !i4.groupedSoFar && i4.busy.isEmpty && groupOf i4 "news@shop.example" == some 700 && says i4 "Mark 700 done" && !says i4 "so far")
   check "an earlier Inbox grouping's lists, so far or whole, or one from before the app opened again, are not listened to [BULK-09]"
-    ((play h1 [.host (.inboxSoFar h1.gen (it + 99) partA)]).1.grouped.isNone && (play h1 [.host (.inboxSoFar (h1.gen + 1) it partA)]).1.grouped.isNone
+    ((play h1 [soFarIn h1 (it + 99) partA]).1.grouped.isNone && (play h1 [soFarIn { h1 with gen := h1.gen + 1 } it partA]).1.grouped.isNone
       && (let old := (play h1 [.host (.inbox h1.gen (.group (it + 99)) vaultInbox false)]).1; old.grouped.isNone && old.busy == GROUPING_INBOX))
   let (r1, cr1) := play i3 [.groupDone "news@shop.example"]
   let (r2, cr2) := play i3 [.groupLeave "news@shop.example"]
-  let i3stopped := { (play i3 [.host (.failed i3.gen "inbox" "no-connection" "")]).1 with net := .ok }
+  let i3stopped := { (play i3 [.host (.failed i3.gen s!"inbox:group:{it}" "no-connection" "")]).1 with net := .ok }
   check "while the Inbox is counted, Done all and Unsubscribe on a group wait for the whole count and say why; everything from a sender, which looks through all of it, does not wait [BULK-09]"
     (cr1.isEmpty && r1.error == WAIT_INBOX && r1.held.bulks.isEmpty && cr2.isEmpty && r2.error == WAIT_INBOX && r2.busy == GROUPING_INBOX
       && says i3 WAIT_INBOX && (keys i3).any (fun (_, l, on) => l == "Mark done once all are counted" && !on)
@@ -679,12 +686,30 @@ def viewTests : T Unit := do
       && (sends (play i4 [.groupDone "news@shop.example"]).2).length == 1
       && i3stopped.groupedSoFar && says i3stopped "Counting stopped: pull down to count the whole Inbox." && (play i3stopped [.groupDone "news@shop.example"]).2.isEmpty
       && inboxAsked (play i3stopped [.regroup]).2 != [])
+  check "a list so far that comes once the Inbox's count ended, or failed, is not listened to [BULK-09]"
+    ((let late := (play i4 [soFarIn h1 it partA]).1; !late.groupedSoFar && groupOf late "news@shop.example" == some 700 && says late "Mark 700 done")
+      && (let gone := (play i3stopped [soFarIn h1 it partA]).1; groupOf gone "news@shop.example" == some 400 && !gone.inboxGrouping))
+  let i3busy := { i3 with busy := "Unsubscribing" }
+  let i3other := (play i3 [.host (.failed i3.gen "inbox" "no-connection" "")]).1
+  check "while the Inbox is counted, another action taking the busy line, or an action's senders' Inbox failing, neither ends the count nor starts a second [BULK-09]"
+    ([i3busy, { i3 with busy := "" }, i3other].all (fun x => x.inboxGrouping && says x WAIT_INBOX && !says x "Counting stopped"
+        && says x "Grouping the Inbox: 400 counted" && inboxAsked (play x [.regroup]).2 == [] && inboxAsked (play x [.bySenderMode true, .bySenderMode false]).2 == []
+        && groupOf (play x [soFarIn h1 it (vaultInbox.take 600)]).1 "news@shop.example" == some 600)
+      && says i3busy "Unsubscribing")
+  -- marked done from the sheet while the Inbox is counted: 42 of the shop's, of the 400 counted so far
+  let (k1, _) := play (sheet i3 [news] "news@shop.example" shopHits).1 [.findGo .done]
+  let k2 := (play k1 [soFarIn h1 it (vaultInbox.take 600)]).1
+  let k3 := (play k2 [.host (.inbox h1.gen (.group it) vaultInbox false)]).1
+  check "what an action takes off the Inbox while it is counted stays off each list counted after, and its Undo still puts it back [BULK-09]"
+    (groupOf k1 "news@shop.example" == some 358 && groupOf k2 "news@shop.example" == some 558 && groupOf k3 "news@shop.example" == some 658
+      && groupOf (play k2 [.bulkUndo (bidOf k1)]).1 "news@shop.example" == some 600 && groupOf (play k3 [.bulkUndo (bidOf k1)]).1 "news@shop.example" == some 700
+      && groupOf (play k2 [.bulkUndo (bidOf k1), .host (.inbox h1.gen (.group it) vaultInbox false)]).1 "news@shop.example" == some 700)
   -- an action's Undo once a list so far took the place of the one it changed
   let (s1, cs1) := play a1 [.regroup]
   let s2 := (play s1 [.host (.allSendersSoFar s1.gen s1.allToken soFar2)]).1
   let s3 := (play s2 [.bulkUndo (bidOf a1)]).1
   let (u1, _) := play a1 [.bySenderMode false, .regroup]
-  let u2 := (play u1 [.host (.inboxSoFar u1.gen u1.inboxToken (vaultInbox.take 400))]).1
+  let u2 := (play u1 [soFarIn u1 u1.inboxToken (vaultInbox.take 400)]).1
   let u3 := (play u2 [.bulkUndo (bidOf a1)]).1
   check "a list so far forgets what an action took off the list it replaced, as a whole one does, so its Undo adds nothing to it, and still puts back what it took off the other list [BULK-12, BULK-09]"
     (cs1.any (fun c => c matches .groupAll ..) && (a1.settled.map fun (b, w, k) => (b, w.length, k.length)) == [(bidOf a1, 1, 1)]

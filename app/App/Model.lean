@@ -448,6 +448,13 @@ structure Model where
   groupedSoFar : Bool := false
   /-- The Inbox grouping listened to, so that an earlier one's answer is not. -/
   inboxToken : Nat := 0
+  /-- That grouping is still paging the Inbox: apart from `busy`, which other actions take meanwhile (BULK-09). -/
+  inboxGrouping : Bool := false
+  /-- How many of the Inbox's messages it counted so far. -/
+  inboxCounted : Nat := 0
+  /-- What each action since that grouping began took off the Inbox, by the action's id, the latest first: the grouping
+  may have read it before the action, so it is taken off each list it sends too, as that action's (BULK-09). -/
+  inboxActed : List (String × Std.HashSet String) := []
   /-- By sender groups all mail, not only the Inbox, for as long as the app runs (BULK-12). -/
   bySenderAll : Bool := false
   /-- All mail grouped by sender, the most first (BULK-12); whether it stopped at the newest 25,000; and the grouping
@@ -570,8 +577,9 @@ inductive Host where
   /-- The Inbox at the vault, for `p`: each message's id, sender's address and name, and when it came; and whether it
   stopped at 25,000. -/
   | inbox (gen : Nat) (p : Paging) (rows : List (String × String × String × Nat)) (part : Bool)
-  /-- The Inbox grouping with this token, while it pages: every row so far, at most about once a second (BULK-09). -/
-  | inboxSoFar (gen token : Nat) (rows : List (String × String × String × Nat))
+  /-- The Inbox grouping with this token, while it pages: its senders so far, the most first, grouped where it pages, and
+  how many messages it counted; after its first page, then at most about once a second (BULK-09). -/
+  | inboxSoFar (gen token : Nat) (groups : Array Group) (counted : Nat)
   /-- All mail by sender: how many cards it has looked through of all, and how many messages it counted; the senders
   counted so far, the most first, at most about once a second; then each sender with its counts, and whether it
   stopped at 25,000 (BULK-12). -/
@@ -699,7 +707,8 @@ inductive Cmd where
   /-- Opens these messages' envelopes for their subjects, and these for their way off: `Host.looks`. -/
   | looks (gen token : Nat) (subjects : List String) (offers : List (String × Around))
   /-- The Inbox at the vault, nothing held: `Host.inbox`. For `.leave`, those senders' Inbox mail by the cards alone; for
-  `.group`, all of it a page at a time with envelopes opened, up to 25,000, and `Host.inboxSoFar` meanwhile. -/
+  `.group`, all of it a page at a time with envelopes opened, up to 25,000, and `Host.inboxSoFar` meanwhile, or
+  `Host.failed` as `inbox:group:token`. -/
   | inbox (gen : Nat) (p : Paging)
   /-- All a search would find, up to 25,000, by the cards alone; then the rows of what it found (`Vault.Bulk.scanQuery`):
   `Host.finding`, `Host.foundAll`. Nothing comes to be held (BULK-08). -/
