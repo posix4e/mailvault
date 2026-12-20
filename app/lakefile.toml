@@ -2,11 +2,11 @@
 name = "app"
 defaultTargets = ["App"]
 
-# The branch that joins LeanNative's pull requests 129 (no capabilities), 130 (formatted mail), 131 (the Mac's menu bar), 133 (the release's Swift check) and the Mac's release.
+# LeanNative's mailvault-qck: the Mac's menu bar and release, and several keys on a node, autofocus, keys over a field, the chosen row kept in view and shifted keys (stage 3).
 [[require]]
 name = "leannative"
 git = "https://github.com/LeanNative/leannative.git"
-rev = "3eb766956b52a5d5de6f0a753413521ff4a5cdd7"
+rev = "387c58fbd57712bb1ff973dd41744e1031211ce7"
 subDir = "framework/lean"
 
 [[require]]
