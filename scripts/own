@@ -98,15 +98,18 @@ function setup(map) {
     console.error("own: run setup in a clone of its own; here `scripts/own apply` shows the real values without a filter.");
     process.exit(1);
   }
-  for (const [k, v] of [["filter.own.clean", "scripts/own clean"], ["filter.own.smudge", "scripts/own smudge"], ["filter.own.required", "true"]]) {
+  // a new worktree, or an old commit, may not have scripts/own checked out when git runs the filter: it then passes the
+  // file through as committed (placeholders), and the hooks let a commit be when there is no guard to run
+  const run = (cmd) => `sh -c 'f="$(git rev-parse --show-toplevel)/scripts/own"; if [ -x "$f" ]; then exec "$f" ${cmd}; else exec cat; fi'`;
+  for (const [k, v] of [["filter.own.clean", run("clean")], ["filter.own.smudge", run("smudge")], ["filter.own.required", "true"]]) {
     git(["config", "--local", k, v]);
     console.log(`git config --local ${k} "${v}"`);
   }
   const hooksPath = spawnSync("git", ["config", "core.hooksPath"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
   const hooks = hooksPath ? resolve(ROOT, hooksPath) : resolve(ROOT, git(["rev-parse", "--git-path", "hooks"]).trim());
   mkdirSync(hooks, { recursive: true });
-  hook(hooks, "pre-commit", 'exec "$(git rev-parse --show-toplevel)/scripts/own" guard');
-  hook(hooks, "commit-msg", 'exec "$(git rev-parse --show-toplevel)/scripts/own" guard --message "$1"');
+  hook(hooks, "pre-commit", 'f="$(git rev-parse --show-toplevel)/scripts/own"; [ -x "$f" ] || exit 0; exec "$f" guard');
+  hook(hooks, "commit-msg", 'f="$(git rev-parse --show-toplevel)/scripts/own"; [ -x "$f" ] || exit 0; exec "$f" guard --message "$1"');
   // the files as checked out still have placeholders: those not changed since are given the real values now
   let n = 0;
   for (const f of filtered()) {
