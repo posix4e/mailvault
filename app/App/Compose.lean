@@ -102,10 +102,13 @@ def doneText (m : Model) : H :=
 
 /-- Undo is at the foot of the screen, in sight however far down the list is (ACT-02). -/
 def undoBar (m : Model) : List H :=
-  let one : List H := if m.undoable.isSome || m.leaving.isSome then [ Html.key "cmd+z" (.identified "undo" (.button "Undo" .plain (some .undo))) ] else []
+  let single := m.undoable.isSome || m.leaving.isSome
+  -- z is the last action's Undo, or with none the Undo of the last action on many (QCK-01)
+  let z : List String := if m.letters then ["z"] else []
+  let one : List H := if single then [ Html.keys z (Html.key "cmd+z" (.identified "undo" (.button "Undo" .plain (some .undo)))) ] else []
   -- an action on many messages has an Undo of its own, for 7 days (BULK-04)
   let many : List H := match m.bulkBar with
-    | some b => [ .identified "bulk-words" (.text b.words .footnote), .identified "bulk-undo" (.button "Undo all" .plain (some (.bulkUndo b.id))),
+    | some b => [ .identified "bulk-words" (.text b.words .footnote), Html.keys (if single then [] else z) (.identified "bulk-undo" (.button "Undo all" .plain (some (.bulkUndo b.id)))),
                   .identified "bulk-dismiss" (.button "Dismiss" .plain (some (.bulkDismiss b.id))) ]
     | none => []
   if one.isEmpty && many.isEmpty then [] else [ .toolbar (many ++ one) (placement := .bottom) ]
@@ -113,7 +116,7 @@ def undoBar (m : Model) : List H :=
 def draftsView (m : Model) (root : Bool) : H :=
   let ps := (m.papers.toArray.qsort fun a b => a.changed > b.changed).toList
   .screen "Drafts" (if root then some (.goTo .inbox) else none)
-    ([ .toolbar [ Html.symbol "square.and.pencil" (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write)))) ],
+    ([ .toolbar [ Html.symbol "square.and.pencil" (Html.keys (if m.letters then ["c"] else []) (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write))))) ],
       .col ([ doneText m ] ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote)))) ] ++ undoBar m ++
     [ if ps.isEmpty then .empty "No drafts" "square.and.pencil" "What you write is kept here until you send or discard it." []
       else .list [ .section "" "" (ps.map fun p => Html.chosen (!root && (m.editing.map (·.1)) == some p.id) (paperView m p)) ],
