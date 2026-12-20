@@ -140,6 +140,21 @@ def main (args : List String) : IO UInt32 := do
   let ok := other.isEmpty && !shows
   IO.println s!"{if ok then "ok  " else "FAIL"} without this device's key the file says nothing [LST-21, KEY-08]"
   unless ok do bad := bad + 1
+  -- the senders ruled on are written to the journal again at every sync: 200 lines of 50 sealed senders are 50 opens, not 10,000
+  let mut sealedSenders : Array Json := #[]
+  for n in List.range 50 do
+    let mark := s!"mark{n}"
+    let some sealed ← e.key.publicKey.seal "MailVault 3".toUTF8 s!"sender\n{mark}\n1".toUTF8 s!"s{n}@x.example".toUTF8 | IO.println "FAIL sealing"; return 1
+    sealedSenders := sealedSenders.push (Json.mkObj [("mark", mark), ("epoch", toJson (1 : Nat)), ("sealed", Vault.toBase64 sealed), ("what", "block")])
+  let h ← IO.FS.Handle.mk (dir / "journal") .append
+  for _ in List.range 200 do h.putStrLn (Json.mkObj [("rulings", Json.arr sealedSenders)]).compress
+  h.flush
+  let t ← IO.monoMsNow
+  let k4 ← MV.load d.ring T0 (← MV.readOpened d.key)
+  let took := (← IO.monoMsNow) - t
+  let ok := k4.rulings.length == 50 && whole k4.held == M && took ≤ most 600
+  IO.println s!"{if ok then "ok  " else "FAIL"} 200 journal lines of 50 senders ruled on: the last is opened, {k4.rulings.length} senders, {took} ms (at most {most 600}) [LST-21]"
+  unless ok do bad := bad + 1
   -- the search words are put together once in an hour, also when the app was ended and started in between (LST-21)
   let d1 ← MV.tidyDue T0
   let d2 ← MV.tidyDue (T0 + 60000)

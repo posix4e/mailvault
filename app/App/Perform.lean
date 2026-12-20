@@ -296,7 +296,7 @@ def writeOpened (device : CryptoKit.PrivateKey) (items : Array Json) (had : Had)
   writeWhole ((← root) / "rows") (nonce ++ sealed)
 
 def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
-  let lines ← journal
+  let lines ← timed "journal read" journal fun l => some l.size
   -- which messages to keep, decided before any is unsealed: unsealing every one of 400,000 took a minute and a half
   let peek := lines.foldl (fun h l => h.line ring l (openIt := false)) ({} : Held)
   let trimmed := peek.trim now (room := 0)
@@ -311,20 +311,32 @@ def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
   let mut k : Kept := {}
   -- each message's last word from the vault: a start opens no message more than once, and most of them later (LST-21)
   let mut last : Std.HashMap String Json := {}
-  for l in lines do
+  -- the senders ruled on and each draft are sealed too, and written again whenever they change: only the last of each
+  -- says anything, so only that one is opened. Every line of them was opened once, at every start (LST-21)
+  let mut lastRulings : Option Nat := none
+  let mut lastPaper : Std.HashMap String Nat := {}
+  for h : i in [0:lines.size] do
+    let l := lines[i]
+    if (l.getObjVal? "rulings").toOption.isSome then lastRulings := some i
+    else if let some id := ((l.getObjVal? "paper").toOption.bind fun p => (p.getObjValAs? String "id").toOption) then lastPaper := lastPaper.insert id i
+  note "journal lines of senders ruled on" 0 (some (lines.foldl (fun n l => if (l.getObjVal? "rulings").toOption.isSome then n + 1 else n) 0))
+  note "journal lines of drafts" 0 (some (lines.foldl (fun n l => if (l.getObjVal? "paper").toOption.isSome then n + 1 else n) 0))
+  for h : i in [0:lines.size] do
+    let l := lines[i]
     if let some item := (l.getObjVal? "row").toOption then
       if let some id := (item.getObjValAs? String "id").toOption then last := last.insert id item
     if let some c := (l.getObjVal? "counts").toOption then k := { k with counts := countsOf c }
     else if let some p := (l.getObjVal? "prefs").toOption then k := { k with prefs := prefsOf p }
     -- what a device's check once said, kept here before the vault kept one verdict for every device
     else if (l.getObjVal? "labels").toOption.isSome then pure ()
-    else if let some r := (l.getObjVal? "rulings").toOption then k := { k with rulings := rulingsOf ring r }
+    else if let some r := (l.getObjVal? "rulings").toOption then k := if lastRulings == some i then { k with rulings := rulingsOf ring r } else k
     else if let some b := (l.getObjValAs? (List String) "boxes").toOption then k := { k with boxes := b }
     else if let some s := (l.getObjVal? "senders").toOption then k := { k with senders := sendersOf s }
     else if let some d := (l.getObjValAs? (List (String × Nat)) "dropped").toOption then k := { k with dropped := d }
     else if let some id := (l.getObjValAs? String "nopaper").toOption then k := { k with papers := k.papers.filter (·.id != id) }
     else if let some p := (l.getObjVal? "paper").toOption then
-      if let some p := paperOf? ring p then k := { k with papers := p :: k.papers.filter (·.id != p.id) }
+      if ((p.getObjValAs? String "id").toOption.bind (lastPaper[·]?)) == some i then
+        if let some p := paperOf? ring p then k := { k with papers := p :: k.papers.filter (·.id != p.id) }
     else k := { k with held := k.held.line ring l (openIt := false) (had := had) }
   -- the Inbox's first screen is opened now, and the rest once the list is up, in the Inbox's order and then the others
   let inbox := (k.held.shown .inbox none now).map (·.1.id)
