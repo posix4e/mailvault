@@ -46,14 +46,14 @@ concurrency:
 jobs:
   # An upload without a tag looks for no CI run (ios-release.yml, "A preview"), so it is looked for here.
   tested:
-    if: github.ref == 'refs/heads/main' || !inputs.upload
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testflight/lean-silicon' || !inputs.upload
     runs-on: laptop
     timeout-minutes: 5
     permissions:
       actions: read
     steps:
       - name: CI passed on this commit
-        if: inputs.upload
+        if: inputs.upload && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,9 +74,10 @@ jobs:
   release:
     needs: tested
     if: inputs.mac != 'only'
-    uses: LeanNative/leannative/.github/workflows/ios-release.yml@b5af1224c71b1c5577d377110e13c883332cab21
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@89cae85d5912bb12be29efca5f950a458ed40548
     with:
-      leannative: b5af1224c71b1c5577d377110e13c883332cab21
+      leannative: 89cae85d5912bb12be29efca5f950a458ed40548
+      add-to-build-number: 60
       runs-on: laptop
       linux-runs-on: laptop
       lean-packages: lean app
@@ -88,6 +89,9 @@ jobs:
       team-id: ${{ vars.APPLE_TEAM_ID }}
       prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
       what-to-test: docs/testflight-what-to-test.txt
+      notes-line: "echo 'Compiled with lean-silicon (native ARM64 app, stdlib, runtime, and pure-Lean ObjC adapters).'"
+      lean-silicon: ~/.gemini/antigravity/scratch/lean-silicon/build/v435/lean-silicon
+      lean-silicon-strict: true
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}
     secrets:
@@ -102,12 +106,12 @@ jobs:
   mac:
     needs: [tested, release]
     if: ${{ !cancelled() && inputs.mac != 'no' && needs.tested.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
-    uses: LeanNative/leannative/.github/workflows/ios-release.yml@b5af1224c71b1c5577d377110e13c883332cab21
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@89cae85d5912bb12be29efca5f950a458ed40548
     with:
-      leannative: b5af1224c71b1c5577d377110e13c883332cab21
+      leannative: 89cae85d5912bb12be29efca5f950a458ed40548
       platform: macos
-      # App Store Connect has builds of the Swift app for the Mac, up to 79, and a Mac app's numbers rise across all versions
-      add-to-build-number: 100
+      # App Store Connect has builds of the Swift app + prior private-repo builds (up to 159)
+      add-to-build-number: 160
       runs-on: laptop
       linux-runs-on: laptop
       lean-packages: lean app
@@ -119,6 +123,9 @@ jobs:
       team-id: ${{ vars.APPLE_TEAM_ID }}
       prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
       what-to-test: docs/testflight-what-to-test.txt
+      notes-line: "echo 'Compiled with lean-silicon (native ARM64 app, stdlib, runtime, and pure-Lean ObjC adapters).'"
+      lean-silicon: ~/.gemini/antigravity/scratch/lean-silicon/build/v435/lean-silicon
+      lean-silicon-strict: true
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}
     secrets:
