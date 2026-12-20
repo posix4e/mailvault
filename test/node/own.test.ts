@@ -51,6 +51,24 @@ describe("scripts/own", () => {
     expect(r.read("a.conf")).toBe(config);
   });
 
+  it("passes a large file through whole without a map, as the filter does for a clone whose map has gone", () => {
+    r = repo();
+    const big = "x = 1\n".repeat(25_000); // 150,000 bytes, more than one pipe's worth
+    for (const cmd of ["clean", "smudge"]) {
+      const out = r.own([cmd], { input: big });
+      expect([out.status, out.stdout.length]).toEqual([0, big.length]);
+    }
+    expect(r.own(["clean", "--require"], { input: big }).status).toBe(1);
+  });
+
+  it("names every hit, however many, before it fails", () => {
+    r = repo({ "many.md": "acct-1111\n".repeat(3_000) });
+    const caught = r.own(["guard"], { env: { OWN_CONFIG: json } });
+    expect(caught.status).toBe(1);
+    expect(caught.stderr.split("\n").filter((l: string) => l.includes("holds the real value")).length).toBe(3_000);
+    expect(caught.stderr).toMatch(/own: 3000 real value\(s\)/);
+  });
+
   it("smudges and cleans stdin, from OWN_CONFIG as JSON or as a path, or from .own.json", () => {
     r = repo();
     expect(r.own(["smudge"], { input: config, env: { OWN_CONFIG: json } }).stdout).toBe(real);

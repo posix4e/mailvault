@@ -11,7 +11,7 @@
 //   scripts/own apply      rewrites the files .gitattributes gives `filter=own`, placeholder -> real (CI)
 //   scripts/own mask       ::add-mask:: for each real value, so GitHub Actions hides them in logs (only in Actions)
 //   scripts/own guard      fails, naming file:line, when a real value is in what is staged or tracked; --message FILE
-//                          checks a commit message too
+//                          checks a commit message too, and --message - checks stdin (CI gives it `git log -p`)
 //
 // --require makes a command fail, instead of doing nothing, when there is no map. Nothing here prints a real value except
 // mask, whose lines GitHub reads and does not show.
@@ -65,12 +65,14 @@ function guard(map) {
   const message = args[args.indexOf("--message") + 1];
   if (has("--message") && message) {
     const text = message === "-" ? readFileSync(0, "utf8") : readFileSync(message, "utf8");
-    for (const [name, n] of findIn(text, map)) found.push(`the commit message:${n}: holds the real value of ${name}`);
+    const where = message === "-" ? "stdin" : "the commit message";
+    for (const [name, n] of findIn(text, map)) found.push(`${where}:${n}: holds the real value of ${name}`);
   }
   if (found.length) {
     for (const f of found) console.error(f);
     console.error(`own: ${found.length} real value(s) in what would be committed. Put the placeholder back (scripts/own clean).`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log("own: no real value in what is staged or tracked");
 }
@@ -156,9 +158,9 @@ try {
   if (!map) {
     if (cmd === "smudge" || cmd === "clean") process.stdout.write(readFileSync(0));
     else say(`no map (OWN_CONFIG, or .own.json at ${ROOT}): ${cmd} does nothing`);
-    process.exit(has("--require") ? 1 : 0);
-  }
-  if (cmd === "smudge") process.stdout.write(smudge(readFileSync(0, "utf8"), map));
+    // exitCode, not exit(): on macOS a pipe is written asynchronously, and exit() would cut what is still to go (64 KB)
+    process.exitCode = has("--require") ? 1 : 0;
+  } else if (cmd === "smudge") process.stdout.write(smudge(readFileSync(0, "utf8"), map));
   else if (cmd === "clean") process.stdout.write(clean(readFileSync(0, "utf8"), map));
   else if (cmd === "apply") apply(map);
   else if (cmd === "guard") guard(map);
@@ -172,5 +174,5 @@ try {
   }
 } catch (e) {
   say(e.message);
-  process.exit(1);
+  process.exitCode = 1;
 }
