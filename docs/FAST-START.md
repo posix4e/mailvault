@@ -40,6 +40,30 @@ What also runs after a start and opens sealed things one at a time, from reading
 So what follows makes the list show at once and takes the rows out of the start, which LST-21 asks for,
 but the busy 43 seconds are still to be found.
 
+## What the start log said on the owner's Mac
+
+Build 163, 20 December 2026, started from a shell:
+
+```
+33 rows kept from before: 0 ms, 0
+35970 journal read, rows held: 35937 ms, 3279
+35970 rows left to open afterwards: 0 ms, 3219
+35970 senders ruled on, opened: 0 ms, 112
+35970 drafts, opened: 0 ms, 5
+36834 rows opened afterwards: 859 ms, 3219
+38337 job sync: 2364 ms
+38517 search cards put together: 169 ms, 0
+```
+
+The 36 seconds are inside `load`, before any row beyond the first 60 is opened. The 3,219 other rows took
+0.9 seconds, and the search cards were not it. `load` opened the senders ruled on at **every** journal
+line that holds them, and such a line, with all 112 sealed senders, is written again at each sync
+(`app/App/Perform.lean`, where "rulings" is appended); it opened every line of every draft too. Now only
+the last line of the senders and the last of each draft is opened. A test with 200 such lines of 50
+senders takes 36 ms.
+
+Not yet confirmed on the owner's Mac: how many such lines their journal has. The log now counts them.
+
 ## Why the rows were slow to show
 
 1. **Every start opens every kept row again.** `load` (`app/App/Perform.lean:232`) reads the journal,
