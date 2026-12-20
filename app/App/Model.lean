@@ -418,6 +418,8 @@ structure Model where
   the vault keeps for every device is the row's `verdict` (JUNK-01). -/
   labels : Std.HashMap String String := {}
   checking : Bool := false
+  /-- Some of the mail held here is not opened yet (LST-21): nothing is judged by who has been written to until it is. -/
+  opening : Bool := false
   lists : List ListInfo := []
   /-- The Mac told the vault, this run, whom the Sent mail it holds was written to (JUNK-10). -/
   knownSent : Bool := false
@@ -506,6 +508,8 @@ inductive Host where
   | front (now : Nat)
   | back
   | unlocked (gen : Nat) (me : String) (held : Held)
+  /-- Rows opened after the start, some at a time, and whether these are the last (LST-21). -/
+  | opened (rows : List Row) (whole : Bool)
   | failed (gen : Nat) (what code advice : String)
   /-- Mail from the vault: rows or ids that are gone, how far the log is followed now, where the device's own mail ends
   (`some none`: it has everything), and whether more is on its way. -/

@@ -37,6 +37,24 @@ def sends (cs : List Cmd) : List Op := cs.filterMap fun c => match c with | .sen
 /-- A number out of another: the tests are the same each time. -/
 def rnd (s : Nat) : Nat := (s * 1103515245 + 12345) % 2147483648
 
+/-- A start opens the first screen and the rest afterwards (LST-21): what is opened later comes to the rows that wait. -/
+def startTest : StateT S IO Unit := do
+  let wait (n : Nat) : Row := { row n (T0 - n * 1000) with env := none, locked := some (1, "sealed"), later := true }
+  let m := { opened [row 1 (T0 - 1000), wait 2, wait 3, wait 4] 4 with opening := true }
+  let title (m : Model) (n : Nat) : String := ((m.held.rows[hexId n]?).map rowTitle).getD ""
+  check "a message not opened yet shows as on its way, not as damaged [LST-21]" (title m 2 == "…" && title m 1 == "Maya")
+  check "all four are in the list from the start, opened or not [LST-21]" (ids m == [hexId 1, hexId 2, hexId 3, hexId 4])
+  let (m1, _) := play m [.host (.opened [row 2 (T0 - 2000), { row 3 (T0 - 3000) with seq := 99 }, row 7 (T0 - 7000)] false)]
+  check "one opened later shows as the others do [LST-21]" (title m1 2 == "Maya" && ((m1.held.rows[hexId 2]?).map (·.later)) == some false)
+  check "one that changed meanwhile is left for what came since, and one that is gone stays gone [LST-21]"
+    (((m1.held.rows[hexId 3]?).map (·.later)) == some true && !m1.held.rows.contains (hexId 7))
+  check "while some wait, the device knows it [LST-21]" (m1.opening && m1.held.later == 2)
+  let (m2, _) := play m1 [.host (.opened [row 4 (T0 - 4000)] true)]
+  check "after the last of them it waits for none [LST-21]" (!m2.opening && title m2 4 == "Maya")
+  let locked := { m with phase := .locked }
+  let (m3, cs) := play locked [.host (.opened [row 2 (T0 - 2000)] true)]
+  check "a locked device takes in nothing that was opened [LST-21, KEY-08]" (((m3.held.rows[hexId 2]?).map (·.later)) == some true && cs.isEmpty)
+
 /-- Pages through every list of a device against a vault, as a person would to its end; says where the two differ. -/
 def differs (dev : Model) (vault : Held) : List String := Id.run do
   let mut wrong : List String := []
@@ -744,7 +762,7 @@ def junkScreensTest : StateT S IO Unit := do
     (says { inbox with page := .lists } ["Never opened", "Unsubscribe from all 1", "news@shop.example", "9 messages, the last 8 not opened", "All lists", "friend@club.example"])
 
 def main : IO UInt32 := do
-  let ((), s) ← (do tests; trimTest; keptTest; anewTest; verdictTest; contactsTest; junkScreensTest; renewalTest; sortTests; openingTests; macTests : StateT S IO Unit).run {}
+  let ((), s) ← (do tests; trimTest; keptTest; anewTest; verdictTest; contactsTest; junkScreensTest; renewalTest; sortTests; openingTests; startTest; macTests : StateT S IO Unit).run {}
   let ((), more) ← BulkTest.all.run 0
   let bad := s.bad + more
   IO.println (if bad == 0 then "apptest: all hold" else s!"apptest: {bad} FAILED")

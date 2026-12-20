@@ -22,7 +22,7 @@ def Model.labelled (m : Model) : List (String × String) :=
 nothing anywhere; a model's verdict, later, takes the place of theirs (JUNK-01). -/
 def checkSome (s : Step) : Step :=
   let (m, cs) := s
-  if !m.prefs.junkCheck || m.checking || m.net != .ok || m.phase != .opened then s else
+  if !m.prefs.junkCheck || m.checking || m.opening || m.net != .ok || m.phase != .opened then s else
   let some' := m.held.rows.fold (init := #[]) fun acc _ r =>
     if r.onlySent || r.env.isNone || r.verdict.isSome || m.labels.contains r.id then acc else
     let k := m.held.marks r

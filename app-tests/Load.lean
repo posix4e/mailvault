@@ -97,5 +97,70 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"{if ok then "ok  " else "FAIL"} and the next start: {again} ms (at most {most 5000})"
   unless ok do bad := bad + 1
   IO.FS.removeDirAll dir
+  -- real mail, really sealed, three lines of the journal for each message: a start, the rest opened, and the next start (LST-21)
+  let dir := System.FilePath.mk s!"/tmp/loadtest-start-{← IO.monoMsNow}"
+  IO.FS.createDirAll dir
+  MV.folder.set (dir, dir / "scratch")
+  let M := 600
+  let e ← (Vault.Epoch.begin 1 : IO _)
+  let d : Vault.Device := { id := "dev", secret := .empty, key := ← CryptoKit.PrivateKey.generate, ring := [e] }
+  let h ← IO.FS.Handle.mk (dir / "journal") .write
+  for n in List.range M do
+    let id := hexId (n + 1)
+    let plain := (Json.mkObj [("from", Json.mkObj [("name", s!"Person {n}"), ("address", s!"p{n}@x.example")]), ("subject", s!"Subject {n}"), ("preview", "Words of a message")]).compress.toUTF8
+    let some sealed ← e.key.publicKey.seal "MailVault 3".toUTF8 s!"envelope\n{id}\n1".toUTF8 plain | IO.println "FAIL sealing"; return 1
+    let line := (Json.mkObj [("row", Json.mkObj [("id", id), ("state", "live"), ("epoch", toJson (1 : Nat)), ("envelope", Vault.toBase64 sealed), ("seq", toJson (n + 1)),
+      ("folder", "in"), ("arrived", toJson (T0 - n * 600000)), ("size", toJson (5000 : Nat)), ("addresses", toJson ["me@mine.example"])])]).compress
+    for _ in [0, 1, 2] do h.putStrLn line
+  h.flush
+  MV.mine.set (some { origin := "", device := d })
+  let whole (h : Held) : Nat := h.rows.fold (init := 0) fun n _ r => if r.env.isSome then n + 1 else n
+  let t ← IO.monoMsNow
+  let k ← MV.load d.ring T0 (← MV.readOpened d.key)
+  let first := (← IO.monoMsNow) - t
+  let ok := k.held.rows.size == M && whole k.held == MV.FIRST && k.later.size == M - MV.FIRST && k.news
+  IO.println s!"{if ok then "ok  " else "FAIL"} a first start with {M} sealed messages, three lines each, opens {whole k.held} and leaves {k.later.size} for afterwards: {first} ms [LST-21]"
+  unless ok do bad := bad + 1
+  let got ← IO.mkRef ((0 : Nat), false)
+  let t ← IO.monoMsNow
+  MV.openRest d k fun rows w => got.modify fun (n, _) => (n + (rows.filter (·.env.isSome)).length, w)
+  let rest := (← IO.monoMsNow) - t
+  let ok := (← got.get) == (M - MV.FIRST, true) && (← (dir / "rows").pathExists)
+  IO.println s!"{if ok then "ok  " else "FAIL"} the rest, each opened once, and kept in one sealed file: {rest} ms [LST-21]"
+  unless ok do bad := bad + 1
+  let t ← IO.monoMsNow
+  let k2 ← MV.load d.ring T0 (← MV.readOpened d.key)
+  let next := (← IO.monoMsNow) - t
+  let ok := whole k2.held == M && k2.later.isEmpty && !k2.news && next ≤ most 2000
+  IO.println s!"{if ok then "ok  " else "FAIL"} the next start has all {whole k2.held} from that file and opens none: {next} ms (at most {most 2000}) [LST-21]"
+  unless ok do bad := bad + 1
+  let other ← MV.readOpened (← CryptoKit.PrivateKey.generate)
+  let text := String.fromUTF8? (← IO.FS.readBinFile (dir / "rows"))
+  let shows : Bool := match text with | some t => decide ((t.splitOn "Subject").length > 1) | none => false
+  let ok := other.isEmpty && !shows
+  IO.println s!"{if ok then "ok  " else "FAIL"} without this device's key the file says nothing [LST-21, KEY-08]"
+  unless ok do bad := bad + 1
+  -- the search words are put together once in an hour, also when the app was ended and started in between (LST-21)
+  let d1 ← MV.tidyDue T0
+  let d2 ← MV.tidyDue (T0 + 60000)
+  MV.tidied'.set 0
+  let d3 ← MV.tidyDue (T0 + 120000)
+  let d4 ← MV.tidyDue (T0 + MV.HOUR + 1)
+  let ok := d1 && !d2 && !d3 && d4
+  IO.println s!"{if ok then "ok  " else "FAIL"} a start within the hour does not put the search words together again [LST-21, SRCH-08]"
+  unless ok do bad := bad + 1
+  MV.began.set (← IO.monoMsNow)
+  MV.note "a part" 12 (some 3)
+  let log := (← IO.FS.readFile (dir / "start.log"))
+  let ok := (log.splitOn "a part: 12 ms, 3").length == 2
+  IO.println s!"{if ok then "ok  " else "FAIL"} what a start did is written with its time and its count, and nothing else [LST-21, SEAL-07]"
+  unless ok do bad := bad + 1
+  MV.mine.set none
+  let k3 ← MV.load d.ring T0
+  MV.openRest d k3 fun _ _ => got.set (0, false)
+  let ok := (← got.get) == (M - MV.FIRST, true)
+  IO.println s!"{if ok then "ok  " else "FAIL"} a device that was locked meanwhile opens nothing more [LST-21, KEY-08]"
+  unless ok do bad := bad + 1
+  IO.FS.removeDirAll dir
   IO.println (if bad == 0 then "loadtest: all hold" else s!"loadtest: {bad} FAILED")
   return if bad == 0 then 0 else 1

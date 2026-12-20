@@ -122,6 +122,31 @@ def clear (dir : System.FilePath) : IO Unit := do
   try IO.FS.removeDirAll dir catch _ => pure ()
   IO.FS.createDirAll dir
 
+/-! ## What a start did, and how long each part took (LST-21)
+
+`start.log`, beside the journal, begun anew at each start: for each part, the milliseconds since the start, its name,
+how long it took, and how many things it dealt with. Names are this file's own words and the rest is numbers: nothing
+of any mail is in it (SEAL-07). The same lines go to the standard error, for a start from a terminal. -/
+
+initialize began : IO.Ref Nat ← IO.mkRef 0
+initialize notes : IO.Ref Nat ← IO.mkRef 0
+
+def note (what : String) (took : Nat) (count : Option Nat := none) : IO Unit := do
+  try
+    if (← notes.get) ≥ 400 then return
+    notes.modify (· + 1)
+    let line := s!"{(← IO.monoMsNow) - (← began.get)} {what}: {took} ms" ++ (match count with | some n => s!", {n}" | none => "")
+    IO.eprintln s!"mailvault start: {line}"
+    let h ← IO.FS.Handle.mk ((← root) / "start.log") .append
+    h.putStrLn line
+  catch _ => pure ()
+
+def timed (what : String) (work : IO α) (count : α → Option Nat := fun _ => none) : IO α := do
+  let t ← IO.monoMsNow
+  let a ← work
+  note what ((← IO.monoMsNow) - t) (count a)
+  return a
+
 /-- The lines of the journal, less a last one that was cut short. -/
 def journal : IO (Array Json) := do
   let text ← try IO.FS.readBinFile ((← root) / "journal") catch _ => return #[]
@@ -184,6 +209,16 @@ structure Kept where
   senders : Senders := {}
   rulings : List Ruling := []
   boxes : List String := []
+  /-- What the vault said of the messages that are held but not opened yet, in the order to open them (LST-21). -/
+  later : Array Json := #[]
+  /-- What the vault said of every message held, and what is opened of them so far: kept for the next start. -/
+  items : Array Json := #[]
+  had : Had := {}
+  /-- Something was opened that the file of opened rows does not have. -/
+  news : Bool := false
+
+/-- How many messages a start opens before it shows its list: more than a screen holds. -/
+def FIRST : Nat := 60
 
 def countsOf (j : Json) : List (String × Nat) := Lst.every.filterMap fun l => (j.getObjValAs? Nat l.key).toOption.map (l.key, ·)
 
@@ -229,7 +264,38 @@ def rulingsOf (ring : Ring) (j : Json) : List Ruling := (j.getArr?.toOption.getD
   let plain ← (← ring.at epoch).key.open "MailVault 3".toUTF8 s!"sender\n{mark}\n{epoch}".toUTF8 (← ofBase64? (← (r.getObjValAs? String "sealed").toOption))
   return { mark, sender := ← String.fromUTF8? plain, block := (r.getObjValAs? String "what").toOption == some "block", caught := (r.getObjValAs? Nat "caught").toOption.getD 0 }
 
-def load (ring : Ring) (now : Nat) : IO Kept := do
+/-! ## What was opened, kept for the next start (LST-21)
+
+One file, `rows`: every held message's envelope and findings as they were opened, packed and sealed once with a key
+made from this device's own. A start opens that one file and not each message. The key is nowhere but in the device's
+key, which goes from the Keychain at lock and sign out, so a locked device cannot read the file (KEY-08). The journal
+stays the truth: a file that does not open, or lacks a message, only means that the message is opened as before. -/
+
+def rowsKey (device : CryptoKit.PrivateKey) : Option CryptoKit.SymmetricKey :=
+  (CryptoKit.hkdf device.toBytes .empty "MailVault 3 rows opened on this device".toUTF8 32).bind CryptoKit.SymmetricKey.ofBytes?
+
+def ROWS_AAD : ByteArray := "MailVault 3 rows".toUTF8
+
+def readOpened (device : CryptoKit.PrivateKey) : IO Had := do
+  let some key := rowsKey device | return {}
+  let bytes ← try IO.FS.readBinFile ((← root) / "rows") catch _ => return {}
+  if bytes.size < 12 then return {}
+  let some text := ((key.open (bytes.extract 0 12) ROWS_AAD (bytes.extract 12 bytes.size)).bind (CryptoKit.unpacked ·)).bind String.fromUTF8? | return {}
+  return (text.splitOn "\n").foldl (init := {}) fun had line => match Json.parse line with
+    | .ok (.arr #[.str sealed, plain]) => had.insert sealed plain
+    | _ => had
+
+/-- Only what the held messages say: what has left the device leaves the file. -/
+def writeOpened (device : CryptoKit.PrivateKey) (items : Array Json) (had : Had) : IO Unit := do
+  let some key := rowsKey device | return
+  let sealedOf (j : Json) : List String := ((j.getObjValAs? String "envelope").toOption.toList) ++
+    (((j.getObjVal? "verdict").toOption.bind fun v => (v.getObjValAs? String "why").toOption).toList)
+  let lines := items.toList.flatMap fun j => (sealedOf j).filterMap fun s => had[s]?.map fun plain => (Json.arr #[.str s, plain]).compress
+  let nonce ← CryptoKit.random 12
+  let some sealed := (CryptoKit.packed ("\n".intercalate lines).toUTF8).bind (key.seal nonce ROWS_AAD ·) | return
+  writeWhole ((← root) / "rows") (nonce ++ sealed)
+
+def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
   let lines ← journal
   -- which messages to keep, decided before any is unsealed: unsealing every one of 400,000 took a minute and a half
   let peek := lines.foldl (fun h l => h.line ring l (openIt := false)) ({} : Held)
@@ -243,7 +309,11 @@ def load (ring : Ring) (now : Nat) : IO Kept := do
       | none => (l.getObjVal? "floor").toOption.isNone
   let lines := match cut with | some f => lines.push (Json.mkObj [("floor", floorJson (some f))]) | none => lines
   let mut k : Kept := {}
+  -- each message's last word from the vault: a start opens no message more than once, and most of them later (LST-21)
+  let mut last : Std.HashMap String Json := {}
   for l in lines do
+    if let some item := (l.getObjVal? "row").toOption then
+      if let some id := (item.getObjValAs? String "id").toOption then last := last.insert id item
     if let some c := (l.getObjVal? "counts").toOption then k := { k with counts := countsOf c }
     else if let some p := (l.getObjVal? "prefs").toOption then k := { k with prefs := prefsOf p }
     -- what a device's check once said, kept here before the vault kept one verdict for every device
@@ -255,12 +325,43 @@ def load (ring : Ring) (now : Nat) : IO Kept := do
     else if let some id := (l.getObjValAs? String "nopaper").toOption then k := { k with papers := k.papers.filter (·.id != id) }
     else if let some p := (l.getObjVal? "paper").toOption then
       if let some p := paperOf? ring p then k := { k with papers := p :: k.papers.filter (·.id != p.id) }
-    else k := { k with held := k.held.line ring l }
+    else k := { k with held := k.held.line ring l (openIt := false) (had := had) }
+  -- the Inbox's first screen is opened now, and the rest once the list is up, in the Inbox's order and then the others
+  let inbox := (k.held.shown .inbox none now).map (·.1.id)
+  let listed : Std.HashSet String := inbox.foldl (·.insert ·) {}
+  let rest := k.held.rows.fold (init := (#[] : Array (Nat × String))) fun acc id r => if listed.contains id then acc else acc.push (r.arrived, id)
+  let order := (inbox ++ (rest.qsort fun a b => a.1 > b.1).map (·.2)).filter fun id => ((k.held.rows[id]?).map (·.later)).getD false
+  let first := (order.extract 0 FIRST).toList.filterMap (last[·]?)
+  let had := first.foldl (fun had j => (Row.plain ring j had).foldl (fun had (s, p) => had.insert s p) had) had
+  let opened := first.filterMap fun j => match Row.ofItem? ring j (had := had) with | some (.ok r) => some r | _ => none
+  k := { k with held := k.held.opened opened, later := (order.extract FIRST order.size).filterMap (last[·]?)
+                items := k.held.rows.fold (init := #[]) (fun acc id _ => match last[id]? with | some j => acc.push j | none => acc)
+                had, news := !order.isEmpty }
   -- acknowledged marks live in the lines after their rows, so it is tidied only when nothing was acknowledged since
   let settled := !(lines.any fun l => (l.getObjVal? "acked").toOption.isSome)
   if (settled && lines.size > 2 * k.held.rows.size + 500) || (settled && keep.isSome) then
     writeWhole ((← root) / "journal") (String.join ((tidied lines k.held).toList.map fun l => l.compress ++ "\n")).toUTF8
   return k
+
+/-- Opens what a start left unopened, some at a time on a thread of its own, and stops when the device is locked or signed
+out: its key is used only while the device is unlocked with it (LST-21, KEY-08). -/
+def openRest (d : Device) (k : Kept) (post : List Row → Bool → IO Unit) : IO Unit := do
+  let items := k.later
+  let mut had := k.had
+  let mut i := 0
+  while i < items.size do
+    if (← mine.get).isNone then return
+    let part := (items.extract i (i + 100)).toList
+    for j in part do for (s, p) in Row.plain d.ring j had do had := had.insert s p
+    let rows := part.filterMap fun j => match Row.ofItem? d.ring j (had := had) with | some (.ok r) => some r | _ => none
+    i := i + 100
+    post rows (i ≥ items.size)
+  -- kept for the next start, by the device that is still unlocked with this key
+  if (← mine.get).isSome then writeOpened d.key k.items had
+
+def openLater (fx : Fx) (d : Device) (k : Kept) : IO Unit := do
+  unless k.news do return
+  discard <| IO.asTask (prio := .dedicated) (timed "rows opened afterwards" (openRest d k fun rows whole => fx.post (.opened rows whole)) fun _ => some k.later.size)
 
 /-! ## The vault -/
 
@@ -298,7 +399,7 @@ def server (fx : Fx) (origin : String) (ask : Bool := false) : Ask Server := do
 /-- Runs on a thread of its own. What fails is said with a code and advice, never with an error's own words. -/
 def away (fx : Fx) (gen : Nat) (what : String) (work : Ask Unit) : IO Unit := do
   discard <| IO.asTask (prio := .dedicated) do
-    match ← (try work.run catch _ => pure (.error ⟨"failed", "Something went wrong on this device."⟩)) with
+    match ← timed s!"job {what}" (try work.run catch _ => pure (.error ⟨"failed", "Something went wrong on this device."⟩)) with
     | .ok () => pure ()
     | .error f => if f.code == "revoked" then fx.post .revoked else fx.post (.failed gen what f.code f.advice)
 
@@ -315,6 +416,7 @@ def rowsOf (fx : Fx) (items : Array Json) : Ask (List (Except String Row)) := do
   let some m ← mine.get | return []
   let read (ring : Ring) := items.toList.filterMap (Row.ofItem? ring)
   let rows := read m.device.ring
+  (note "rows from the vault, opened" 0 (some items.size) : IO _)
   let unknown := rows.any fun r => match r with | .ok { locked := some (e, _), .. } => (m.device.ring.at e).isNone | _ => false
   if !unknown then return rows
   let j ← keysOf (← server fx m.origin) m.device
@@ -591,17 +693,28 @@ def searchMail (fx : Fx) (gen token : Nat) (line : String) (zone : Int) (now wan
       return true
     if (← looking.get) == token then tell p true
 
+/-- Whether an hour has passed since the search words were last put together. When that was is kept beside the journal:
+kept only in memory it was forgotten at every start, and every start did the work again (LST-21). A clock that was set
+back does not hold it off. -/
+def tidyDue (t : Nat) : IO Bool := do
+  if (← tidied'.get) == 0 then
+    let kept ← try some <$> IO.FS.readFile ((← root) / "tidied") catch _ => pure none
+    tidied'.set ((kept.bind (·.trimAscii.toString.toNat?)).getD 0)
+  let last ← tidied'.get
+  if last ≤ t && t < last + HOUR then return false
+  tidied'.set t
+  try IO.FS.writeFile ((← root) / "tidied") (toString t) catch _ => pure ()
+  return true
+
 /-- Puts loose search words together when there are many, if that costs the person nothing now (SRCH-08). Once in an hour. -/
 def tidyIndex (fx : Fx) (s : Server) (me : Session) : IO Unit := do
-  let t ← now
-  if t < (← tidied'.get) + HOUR then return
-  tidied'.set t
+  unless ← tidyDue (← now) do return
   discard <| IO.asTask (prio := .dedicated) do
     let c ← IO.wait (← fx.ask "conditions" .null)
     let no (k : String) : Bool := (c.getObjValAs? Bool k).toOption == some false
     if no "expensive" && no "constrained" && no "lowPower" then
       for _ in [0:10] do
-        match ← attempt (tidyCards s me) with
+        match ← timed "search cards put together" (attempt (tidyCards s me)) (fun c => match c with | .got n => some n | .not _ => none) with
         | .got n => if n == 0 then break
         | .not _ => break
 
@@ -683,6 +796,8 @@ def boot (fx : Fx) : IO Unit := do
   IO.FS.createDirAll (home / "bodies")
   discard <| fx.ask "exclude-from-backup" (Json.mkObj [("path", home.toString)])
   folder.set (home, ((← test.get).home.getD (dir "tmp")) / "mailvault-v3-shared")
+  began.set (← IO.monoMsNow)
+  try IO.FS.removeFile (home / "start.log") catch _ => pure ()
   -- what was opened for sharing and left when the app was ended
   clear (← scratch)
   if debug && (← IO.getEnv "MAILVAULT_TEST_RESET").isSome then wipe fx
@@ -701,10 +816,15 @@ def boot (fx : Fx) : IO Unit := do
   match device with
   | .ok d =>
     mine.set (some { origin, device := d })
-    let k ← load d.ring (← now)
+    let had ← timed "rows kept from before" (readOpened d.key) fun h => some h.size
+    let k ← timed "journal read, rows held" (load d.ring (← now) had) fun k => some k.held.rows.size
+    note "rows left to open afterwards" 0 (some k.later.size)
+    note "senders ruled on, opened" 0 (some k.rulings.length)
+    note "drafts, opened" 0 (some k.papers.length)
     fx.post (.desk k.papers k.dropped k.senders)
     fx.post (.sortedBefore k.rulings k.boxes)
     fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce (some k.held) k.counts k.prefs t zone)
+    openLater fx d k
   | .error _ => fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce none [] {} t zone)
   if ← (← switch).pathExists then fx.post (.notices true (← shows fx))
   trimBodies
@@ -739,10 +859,12 @@ def unlockHere (fx : Fx) (gen : Nat) (origin passphrase was name : String) : Ask
   -- to the vault it is another device now, and says for itself whether it is told of new mail
   announced.set false
   fx.post (.notices (← (← switch).pathExists) true)
-  let k ← (load d.ring (← now) : IO _)
+  let k ← (timed "journal read, rows held" (do load d.ring (← now) (← readOpened d.key)) (fun k => some k.held.rows.size) : IO _)
+  (note "rows left to open afterwards" 0 (some k.later.size) : IO _)
   fx.post (.desk k.papers k.dropped k.senders)
   fx.post (.sortedBefore k.rulings k.boxes)
   fx.post (.unlocked gen d.id k.held)
+  (openLater fx d k : IO _)
   (offerLogin fx : IO _)
 
 /-- The newest mail at once, then the rest of the recent, a page at a time: never the whole archive (LST-02). -/
