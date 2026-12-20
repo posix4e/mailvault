@@ -2,9 +2,13 @@ name: CI
 # Verifies every push to main and every pull request, puts main on staging, and makes the page of features, which each
 # push to main puts on the features host (features/wrangler.jsonc).
 #
-# This repository's own pushes and pull requests run on the maintainer's self-hosted runners (label `laptop`). A pull
-# request from a fork never reaches them: every self-hosted job has the fork guard below, and `outside` runs instead, on
-# GitHub's runners, with no secret. The verify jobs run the branch's own code (its install scripts, its tests) and so are
+# This repository's own pushes and pull requests run on the maintainer's self-hosted runners (label `laptop`). Every
+# self-hosted job has the fork guard below, and for a fork's pull request `outside` runs instead, on GitHub's runners, with
+# no secret. THE GUARD ALONE DOES NOT KEEP A FORK OFF THE LAPTOP: a pull request runs the workflow file from its own merge
+# commit, so a fork can change this file and drop the guard. What does is in the repository's settings: Actions, General,
+# "Require approval for all outside collaborators" (and no approval of a fork's run whose diff touches .github/), or,
+# better, the runners in an organization's runner group limited to these workflows on refs/heads/main (README,
+# "Branches, deploying, releasing"). The verify jobs run the branch's own code (its install scripts, its tests) and so are
 # given nothing worth stealing: no secret, no environment, a token that can only read the repository.
 #
 # The repository holds placeholders (YOUR_*, *.example.com, com.example.mailvault). A job that deploys first hides the
@@ -146,6 +150,10 @@ jobs:
         run: |
           host=$(node -e 'const { parse } = require("jsonc-parser"); console.log(parse(require("fs").readFileSync("features/wrangler.jsonc", "utf8")).routes[0].pattern)')
           curl --fail --silent --show-error "https://$host/" | grep -q "<title>MailVault features</title>"
+      # the applied files hold real values: not left in the runner's work folder until the next checkout
+      - name: Placeholders back
+        if: always()
+        run: git rev-parse --git-dir >/dev/null 2>&1 || exit 0; git checkout -- . && git clean -ffdq -e node_modules
 
   staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -180,20 +188,28 @@ jobs:
         run: npx wrangler deploy --env staging
       - name: Staging answers
         if: env.CLOUDFLARE_API_TOKEN != '' && vars.STAGING_ORIGIN != ''
+        # from env, not written into the script, which the log shows
+        env:
+          STAGING_ORIGIN: ${{ vars.STAGING_ORIGIN }}
         run: |
-          response=$(curl --fail --silent --show-error "${{ vars.STAGING_ORIGIN }}/health")
+          response=$(curl --fail --silent --show-error "$STAGING_ORIGIN/health")
           test "$(printf '%s' "$response" | jq -r .worker)" = mailvault-staging
+      - name: Placeholders back
+        if: always()
+        run: git rev-parse --git-dir >/dev/null 2>&1 || exit 0; git checkout -- . && git clean -ffdq -e node_modules
 
-  # No real value in what was pushed: not in a tracked file, not in the commit message. Pushes only, so a fork never sees
-  # the secret; it names file:line and the placeholder, never the value.
+  # No real value in what was pushed or proposed: not in a tracked file, not in any commit's message or diff since the last
+  # push (or the pull request's base). Not for a fork's pull request, which never sees the secret. It names file:line and
+  # the placeholder, never the value.
   own-guard:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -201,7 +217,13 @@ jobs:
         env:
           OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
         run: scripts/own mask --require
-      - name: Nothing real is tracked
+      - name: Nothing real is tracked, nor in any commit pushed
+        shell: bash
         env:
           OWN_CONFIG: ${{ secrets.OWN_CONFIG }}
-        run: git log -1 --format=%B | scripts/own guard --require --message -
+          BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # a new branch has no before, and a forced push's before is not in the history fetched: then all of it
+          if [ -n "$BASE" ] && ! [[ "$BASE" =~ ^0+$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="$BASE..HEAD"; else range=HEAD; fi
+          git log -p --format=%B "$range" | scripts/own guard --require --message -

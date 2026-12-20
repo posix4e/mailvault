@@ -17,11 +17,14 @@ name: App release
 # The steps are LeanNative's ios-release.yml, at the commit app/lake-manifest.json pins. It checks this repository out
 # itself, with its placeholders, and is given no secret but the five below, so the real values come in two ways:
 #   - bundle-id and team-id are the repository variables MAILVAULT_BUNDLE_ID and APPLE_TEAM_ID, because a reusable
-#     workflow's `with:` cannot read secrets. A public repository's run logs show them.
-#   - `prepare` runs `scripts/own apply` after LeanNative's first Lean build and before build-ios, which builds App again
-#     and makes the Xcode project from app/App/Project.lean, so what is archived has the real values. Its map is a file on
-#     the runner, named by the variable OWN_CONFIG_PATH: no secret reaches that command. This works on a self-hosted
-#     runner that has the file (the `laptop` runners), and on no GitHub-hosted one.
+#     workflow's `with:` cannot read secrets. A public repository's run logs show them: LeanNative puts them in the env
+#     of every step, before `prepare` can mask anything. Only LeanNative can end that (optional secrets for the two, and
+#     one for prepare's map); until it does, the owner knows both are public.
+#   - `prepare` runs `scripts/own mask` and `scripts/own apply` after LeanNative's first Lean build and before build-ios,
+#     which builds App again and makes the Xcode project from app/App/Project.lean, so what is archived has the real
+#     values. Its map is the file ~/.config/mailvault/own.json on the runner, a fixed path so the log shows no home
+#     folder: no secret reaches that command. This works on a self-hosted runner that has the file (the `laptop`
+#     runners), and on no GitHub-hosted one. The applied files stay in the runner's work folder until the next checkout.
 on:
   workflow_dispatch:
     inputs:
@@ -58,14 +61,15 @@ jobs:
           PATH="/opt/homebrew/bin:$PATH"
           n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&event=push" --jq .total_count)
           [ "$n" -gt 0 ] || { echo "::error::CI has not passed on $GITHUB_SHA"; exit 1; }
-      - name: The runner has the map, and the variables are set
-        env:
-          OWN_CONFIG_PATH: ${{ vars.OWN_CONFIG_PATH }}
-          BUNDLE_ID: ${{ vars.MAILVAULT_BUNDLE_ID }}
-          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      # tested in the condition, which the log does not print, rather than in the script's env, which it does
+      - name: The variables are set
+        if: vars.MAILVAULT_BUNDLE_ID == '' || vars.APPLE_TEAM_ID == ''
         run: |
-          [ -n "$BUNDLE_ID" ] && [ -n "$TEAM_ID" ] || { echo "::error::set the repository variables MAILVAULT_BUNDLE_ID and APPLE_TEAM_ID"; exit 1; }
-          [ -n "$OWN_CONFIG_PATH" ] && [ -f "$OWN_CONFIG_PATH" ] || { echo "::error::set OWN_CONFIG_PATH to the path of the map on this runner"; exit 1; }
+          echo "::error::set the repository variables MAILVAULT_BUNDLE_ID and APPLE_TEAM_ID"
+          exit 1
+      - name: The runner has the map
+        run: |
+          [ -f "$HOME/.config/mailvault/own.json" ] || { echo "::error::put the map at ~/.config/mailvault/own.json on this runner"; exit 1; }
 
   release:
     needs: tested
@@ -82,7 +86,7 @@ jobs:
       # repository variables, not secrets (above): a public repository's run logs show them
       bundle-id: ${{ vars.MAILVAULT_BUNDLE_ID }}
       team-id: ${{ vars.APPLE_TEAM_ID }}
-      prepare: OWN_CONFIG="${{ vars.OWN_CONFIG_PATH }}" scripts/own mask --require && OWN_CONFIG="${{ vars.OWN_CONFIG_PATH }}" scripts/own apply --require
+      prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
       what-to-test: docs/testflight-what-to-test.txt
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}
@@ -113,7 +117,7 @@ jobs:
       # repository variables, not secrets (above): a public repository's run logs show them
       bundle-id: ${{ vars.MAILVAULT_BUNDLE_ID }}
       team-id: ${{ vars.APPLE_TEAM_ID }}
-      prepare: OWN_CONFIG="${{ vars.OWN_CONFIG_PATH }}" scripts/own mask --require && OWN_CONFIG="${{ vars.OWN_CONFIG_PATH }}" scripts/own apply --require
+      prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
       what-to-test: docs/testflight-what-to-test.txt
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}

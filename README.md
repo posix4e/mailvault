@@ -67,17 +67,20 @@ the D1 ids `00000000-…-000000000001` and `…-000000000002`, `YOUR_APPLE_TEAM_
   each value in the log) and `scripts/own apply` (writes them in) before anything else; a job on each push runs the guard.
 - **TestFlight.** LeanNative's release workflow cannot be given a secret for this, so the repository variables
   `MAILVAULT_BUNDLE_ID` and `APPLE_TEAM_ID` give it the app's id and team (a public repository's logs show them), and
-  `OWN_CONFIG_PATH` names the map's path on the self-hosted runner, which its `prepare` step reads.
+  its `prepare` step reads the map from `~/.config/mailvault/own.json` on the self-hosted runner.
 
 ## Branches, deploying, releasing
 
 - **`main`** is this version. CI runs on every push and pull request: this repository's own on the maintainer's
-  self-hosted runners (label `laptop`), a fork's pull request on GitHub's runners, with no secret.
+  self-hosted runners (label `laptop`), a fork's pull request on GitHub's runners, with no secret. The jobs' fork guard
+  is not enough by itself, since a pull request runs its own copy of the workflow: the repository's Actions settings must
+  require approval for every outside collaborator's run (never approve one that changes `.github/`), or the runners must
+  be in an organization's runner group limited to these workflows on `refs/heads/main`.
 - **Deploying** is by hand, and only a commit that CI has passed: `gh workflow run deploy.yml --ref main`.
 - **TestFlight**, also by hand: `gh workflow run app-release.yml --ref main -f upload=true` (with `-f mac=also` for the Mac).
 - Secrets: `OWN_CONFIG`, `CLOUDFLARE_API_TOKEN` (staging's is in the environment `staging`), and for TestFlight
   `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY`, `DEV_CERT_P12`, `DEV_CERT_P12_PASSWORD`. Variables:
-  `MAILVAULT_BUNDLE_ID`, `APPLE_TEAM_ID`, `OWN_CONFIG_PATH`, and `STAGING_ORIGIN` if staging is to be checked.
+  `MAILVAULT_BUNDLE_ID`, `APPLE_TEAM_ID`, and `STAGING_ORIGIN` if staging is to be checked.
 
 | | Worker | Stores |
 |---|---|---|

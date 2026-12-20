@@ -1,0 +1,3 @@
+# actionlint: the self-hosted runners this repository's workflows name
+self-hosted-runner:
+  labels: [laptop]
