@@ -81,6 +81,8 @@ def rowView (m : Model) (r : Row) (k : Marks) : H :=
   let files := (r.env.map (·.attachments)).getD []
   let invites (a : Note) : Bool := a.type.toLower.startsWith "text/calendar" || a.type.toLower.startsWith "application/ics"
   let label := labelText (m.label r k)
+  -- a chosen row says so: where the list stands beside the message it is not the list's selection, which is the open
+  -- message's row alone (QCK-03, QCK-05)
   let marks := (if m.picked.contains r.id then ["chosen"] else []) ++ (if files.any (!invites ·) then ["📎"] else []) ++
     (if files.any invites then ["invitation"] else []) ++
     (match k.junk with | some w => [junkText w] | none => []) ++
@@ -218,7 +220,7 @@ def emptyView (m : Model) : H :=
 
 def listBody (m : Model) : List H :=
   let rows := m.shown
-  let seen := rows.extract 0 m.window
+  let seen := m.drawn
   let more := rows.size > m.window || (m.edge m.lst).isSome
   let foot : H :=
     if m.paging then .progress "Fetching older mail"
@@ -227,7 +229,10 @@ def listBody (m : Model) : List H :=
     else quiet (.text "That is all." .caption)
   [ linesView m,
     if rows.isEmpty && !more then (if m.fetching || m.paging then .spacer else emptyView m)
-    else .list [ .section "" "" (seen.toList.map (fun (r, k) => Html.chosen ((wide m && m.open' == some r.id) || m.picked.contains r.id) (rowView m r k)) ++ [ foot ]) ] ]
+    -- where the list stands beside the message only the open message's row is its selection, so that LeanNative, which
+    -- brings into view a row newly selected alone, keeps it in view as j and k move it over chosen rows (QCK-05); a
+    -- phone, whose list never stands beside a message, shows the chosen rows as selected
+    else .list [ .section "" "" (seen.toList.map (fun (r, k) => Html.chosen (if wide m then m.open' == some r.id else m.picked.contains r.id) (rowView m r k)) ++ [ foot ]) ] ]
 
 /-- The chosen rows' bar, in place of the Undo bar while any is chosen: what can be done to all of them, each with the key
 it has for one message; how many are chosen stands over the list (QCK-03). -/
@@ -235,11 +240,21 @@ def pickedBar (m : Model) : List H :=
   if m.picked.isEmpty then [] else
   let lists := m.chosenLists.length
   let b (symbol id label : String) (ks : List String) (msg : Msg) : H := sym symbol (Html.keys ks (.identified id (.button label .plain (if idle m then some msg else none))))
-  [ .toolbar ([ b "checkmark" "chosen-done" "Done" (letters m ["e"]) .pickedDone,
-      b "trash" "chosen-expire" "Expire" (letters m ["#"]) .pickedExpire ] ++
-      some' (lists > 0) (b "envelope.badge.shield.half.filled" "chosen-unsubscribe" s!"Unsubscribe from {lists}" [] .pickedLeave) ++
-      [ b "person.crop.rectangle.stack" "chosen-everything" "Everything from these senders…" (letters m ["u"]) .pickedEverything,
-        sym "xmark" (Html.key "escape" (.identified "let-go" (.button "Let go" .plain (some .letGo)))) ]) (placement := .bottom) ]
+  -- what the list offers, as the open message's bar does there: Restore in Recently expired, Not done in Done
+  let first : List H :=
+    if m.lst == .expired then [ b "arrow.uturn.backward" "chosen-restore" "Restore" [] .pickedRestore ]
+    else [ if m.lst == .done then b "arrow.uturn.backward" "chosen-undone" "Not done" (letters m ["e"]) .pickedUndone
+           else b "checkmark" "chosen-done" "Done" (letters m ["e"]) .pickedDone,
+           b "trash" "chosen-expire" "Expire" (letters m ["#"]) .pickedExpire ] ++
+      some' (lists > 0) (b "envelope.badge.shield.half.filled" "chosen-unsubscribe" s!"Unsubscribe from {lists}" [] .pickedLeave)
+  [ .toolbar (first ++
+      [ b "person.crop.rectangle.stack" "chosen-everything" "Everything from these senders…" (letters m ["u"]) .pickedEverything ] ++
+      -- the last one chosen and every row below it (QCK-03)
+      (match m.anchor with
+        | some a => [ sym "arrow.down.to.line" (.identified "chosen-from-here" (.button "Select all from here" .plain (some (.pickFrom a)))) ]
+        | none => []) ++
+      -- Escape is the text's while a message is written beside the list
+      [ sym "xmark" (Html.keys (if m.editing.isNone then ["escape"] else []) (.identified "let-go" (.button "Let go" .plain (some .letGo)))) ]) (placement := .bottom) ]
 
 /-- ⌘K's bar: a field that has the keyboard as it opens, and what it finds, filtered as it is typed. Up, down and Return
 reach the list over the field; Escape closes it (QCK-04). -/
@@ -291,7 +306,8 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
   let rows := (shown.extract 0 l.window).toList
   .screen (if l.junk then "Search Junk" else "Search") (some .findEnd)
     ([ .col <|
-        [ Html.autofocus (.identified "find" (.input .plain "Search mail" "Words, from:maya, has:attachment" l.typed Msg.findText (some .findNow))),
+        -- the field takes the keyboard as Search opens, not each time it is back on the screen after a result (QCK-02)
+        [ (if l.asked.isEmpty then Html.autofocus else id) (.identified "find" (.input .plain "Search mail" "Words, from:maya, has:attachment" l.typed Msg.findText (some .findNow))),
           .identified "find-now" (.button "Search" .primary (if l.typed.trimAscii.isEmpty then none else some .findNow)) ] ++
         some' l.running (.progress "") ++
         some' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++
@@ -313,8 +329,9 @@ def listView (m : Model) (root : Bool) : H :=
     .decorated { symbol, key, keys := ks } (.identified id (.button label .plain (if (m.beside next).isSome then some (.move next) else none)))
   -- j and k beside the arrows, Return opens the first when none is open, Escape closes the one that is (QCK-01)
   let arrows : List H := some' (wide m) (.toolbar ([ arrow false "chevron.up" "up" "previous" "Previous message" (letters m ["k"]),
-      arrow true "chevron.down" "down" "next" "Next message" (letters m (["j"] ++ if m.open'.isNone then ["return"] else [])) ] ++
-      some' (m.open'.isSome && m.picked.isEmpty) (sym "xmark" (Html.key "escape" (.identified "close-message" (.button "Close message" .plain (some .close)))))) (placement := .leading))
+      arrow true "chevron.down" "down" "next" "Next message" (letters m ["j"] ++ if m.open'.isNone then ["return"] else []) ] ++
+      -- not while a reply is written beside the list: Escape there is the text's
+      some' (m.open'.isSome && m.picked.isEmpty && m.editing.isNone) (sym "xmark" (Html.key "escape" (.identified "close-message" (.button "Close message" .plain (some .close)))))) (placement := .leading))
   let trailing : List H := [ .toolbar <|
     some' (inbox || (boxOf m).isSome) (sym "checklist.checked" (.identified "done-all" (.button "Done all" .plain (if idle m && m.count m.lst > 0 then some .sweepAsk else none)))) ++
     some' (m.lst == .expiring && !m.shown.isEmpty) (sym "tray.full" (.identified "keep-all" (.button "Keep all" .plain (some (.keep (m.shown.toList.map (·.1.id))))))) ++

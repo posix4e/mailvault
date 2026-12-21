@@ -676,8 +676,9 @@ inductive Msg where
   | pick (id : String) | pickTo (id : String) | pickAll | pickFromHere | letGo | selectMode
   /-- That row and every row below it, from its menu. -/
   | pickFrom (id : String)
-  /-- The chosen rows' bar: Done, Expire (asked first), Unsubscribe from their lists, Everything from their senders. -/
-  | pickedDone | pickedExpire | pickedLeave | pickedEverything
+  /-- The chosen rows' bar: Done, or Not done in Done and Restore in Recently expired; Expire (asked first); Unsubscribe
+  from their lists; Everything from their senders. -/
+  | pickedDone | pickedUndone | pickedRestore | pickedExpire | pickedLeave | pickedEverything
   /-- Single-letter keys on this device or not (QCK-01). -/
   | letters (on : Bool)
   /-- ⌘K's bar (QCK-04): opened; what is typed; the chosen line down or up; Return, or a line clicked; closed. -/
