@@ -110,31 +110,36 @@ def quick (start : IO System) : Journey :=
       click "Close"
       reads "14 messages" 20
 
-    step "With every row chosen, j down to the last message keeps it in view: 'Proof pages for the autumn catalogue' [QCK-05]" do
-      pressKey "cmd+a"
-      reads "14 chosen" 10
-      -- down the whole list, over rows that are all chosen: the open one alone is the list's selection, which it follows
-      for _ in [0:16] do
-        pressKey "j"
-        pause 0.5
-      waitUntil 10 "'Next message' is still enabled at the last message" do return !(← state (.button "Next message")).enabled
-      inView PROOFS (text := true)
-      -- the count over the list has scrolled away: the rows say it
-      checkpoint "09-last-in-view" "The rows say 'chosen', and 'Proof pages for the autumn catalogue' is open with its row in view"
-      click "Let go"
-      gone "14 chosen" 10
-
     step "In ⌘K's list, the line chosen with the down key stays in view, down to 'Devices and assistants' [QCK-05]" do
       pressKey "cmd+k"
       waitFor (.field "Command") 20
       offers "Devices and assistants" 10
-      for _ in [0:40] do
-        pressKey "down"
-        pause 0.1
+      for _ in [0:40] do pressKey "down"
       inView "Devices and assistants"
-      checkpoint "10-in-view" "'Devices and assistants' is chosen and in view"
+      checkpoint "09-in-view" "'Devices and assistants' is chosen and in view"
       pressKey "return"
       titled "Devices and assistants" 20
+
+    step "With every row chosen, j down to the last message keeps it in view: 'Proof pages for the autumn catalogue' [QCK-05]" do
+      -- back to the Inbox: from Devices and assistants to Settings, and from there to the list
+      pressKey "cmd+["
+      titled "Settings" 20
+      pressKey "cmd+["
+      reads "14 messages" 20
+      pressKey "cmd+a"
+      reads "14 chosen" 10
+      -- down the whole list, over rows that are all chosen: the open one alone is the list's selection, which it follows
+      -- j until the last message, and not once more: a key nothing takes goes on to the system
+      for _ in [0:16] do
+        if (← state (.button "Next message")).enabled then
+          pressKey "j"
+          pause 0.5
+      waitUntil 10 "'Next message' is still enabled at the last message" do return !(← state (.button "Next message")).enabled
+      inView PROOFS (text := true)
+      -- the count over the list has scrolled away: the rows say it
+      checkpoint "10-last-in-view" "The rows say 'chosen', and 'Proof pages for the autumn catalogue' is open with its row in view"
+      click "Let go"
+      gone "14 chosen" 10
 
 /-- On a phone: Select, three rows tapped, Done, and one Undo. -/
 def choosing (start : IO System) : Journey :=
