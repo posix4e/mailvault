@@ -138,6 +138,7 @@ def onHost (h : Host) (m : Model) : Step :=
     ({ m with rules := some rs, net := .ok }, [])
   | .ruled gen mark after rows next => fresh m gen fun m => onRuled m mark after rows next
   | .returned gen sender ops changed => fresh m gen fun m => onReturned m sender ops changed
+  | .letters on => ({ m with letters := on }, [])
   | .listPage url => match url with
     | some u => ({ m with busy := "" }, [.open' u])
     | none => ({ m with busy := "", error := "Its newest message offers no page to unsubscribe on, or looks wrong." }, [])
@@ -353,6 +354,139 @@ def onHost (h : Host) (m : Model) : Step :=
     | _ => (m, [])
   | .test .. => (m, [])
 
+/-! ## Choosing several (QCK-03) -/
+
+/-- The row the keys act from: the open message, else the last one chosen. -/
+def Model.current (m : Model) : Option String := m.open' <|> m.anchor
+
+/-- The rows the list draws: its first `window`, as far as it was scrolled and paged. Only these are chosen (QCK-03). -/
+def Model.drawn (m : Model) : Array (Row × Marks) := m.shown.extract 0 m.window
+
+/-- The rows from this one to the end of the list, this one included; from the top when there is none; none when it is
+not in the list (a message opened from elsewhere, or just snoozed out of it). -/
+def fromHere (rows : Array (Row × Marks)) (id : Option String) : List String :=
+  match id with
+  | none => rows.toList.map (·.1.id)
+  | some id => match rows.findIdx? (·.1.id == id) with
+    | some i => (rows.extract i rows.size).toList.map (·.1.id)
+    | none => []
+
+/-- The rows between two, both included, in either order; only the second when the first is not in the list. -/
+def between (rows : Array (Row × Marks)) (a b : String) : List String :=
+  match rows.findIdx? (·.1.id == a), rows.findIdx? (·.1.id == b) with
+  | some i, some j => (rows.extract (min i j) (max i j + 1)).toList.map (·.1.id)
+  | none, some _ => [b]
+  | _, none => []
+
+/-- The chosen messages that are still in the list as it is drawn, in its order. -/
+def Model.chosen (m : Model) : List String :=
+  if m.picked.isEmpty then [] else (m.drawn.filter fun (r, _) => m.picked.contains r.id).toList.map (·.1.id)
+
+/-- The chosen messages' senders, each once, in the list's order; never the owner's own sent mail. -/
+def Model.chosenSenders (m : Model) : List (String × String) :=
+  let (out, _) := m.chosen.foldl (init := (([] : List (String × String)), ({} : Std.HashSet String))) fun (out, seen) id =>
+    match m.held.rows[id]? with
+    | some r => match r.env with
+      | some e => let a := Vault.fold e.sender.address
+        if r.onlySent || a.isEmpty || seen.contains a then (out, seen) else (out ++ [(id, e.sender.address)], seen.insert a)
+      | none => (out, seen)
+    | none => (out, seen)
+  out
+
+/-- Of the chosen messages' senders, those that are lists this device knows: what "Unsubscribe from N" leaves. -/
+def Model.chosenLists (m : Model) : List (String × String) :=
+  let lists : Std.HashSet String := m.lists.foldl (fun s x => s.insert (Vault.fold x.sender)) {}
+  m.chosenSenders.filter fun (_, a) => lists.contains (Vault.fold a)
+
+def Model.letGo (m : Model) : Model := { m with picked := {}, anchor := none, selecting := false }
+
+/-- What is said when an action changes none of the chosen: they stay chosen. -/
+def noneApplies (n : Nat) : Act → String
+  | .done => if n == 1 then "It is already done." else s!"All {n} are already done."
+  | .undone => if n == 1 then "It is not done." else s!"None of the {n} is done."
+  | .restore => if n == 1 then "It has not expired." else s!"None of the {n} has expired."
+  | .expire => if n == 1 then "It cannot be expired: it is kept, or expired already." else s!"None of the {n} can be expired: they are kept, or expired already."
+  | _ => "That changes none of them."
+
+/-- One action on the chosen messages: what it changes goes as one action on many, with one Undo (QCK-03, BULK-04).
+When it changes none of them, they stay chosen and it says why. -/
+def pickedAct (m : Model) (a : Act) : Step :=
+  let on := applies m a m.chosen
+  if on.isEmpty then ({ m with error := noneApplies m.chosen.length a }, []) else startBulk m.letGo "" a on
+
+def chooseStep (msg : Msg) (m : Model) : Step :=
+  match msg with
+  | .pick id => ({ m with picked := if m.picked.contains id then m.picked.erase id else m.picked.insert id, anchor := some id }, [])
+  | .pickTo id => match m.anchor <|> m.open' with
+    | some a => ({ m with picked := (between m.drawn a id).foldl (·.insert ·) m.picked, anchor := some id }, [])
+    | none => ({ m with picked := m.picked.insert id, anchor := some id }, [])
+  | .pickAll => ({ m with picked := m.drawn.foldl (fun s (r, _) => s.insert r.id) m.picked }, [])
+  | .pickFromHere => ({ m with picked := (fromHere m.drawn m.current).foldl (·.insert ·) m.picked }, [])
+  | .pickFrom id => ({ m with picked := (fromHere m.drawn (some id)).foldl (·.insert ·) m.picked, anchor := some id }, [])
+  | .letGo => (m.letGo, [])
+  | .selectMode => if m.selecting then (m.letGo, []) else ({ m with selecting := true }, [])
+  | .pickedDone => pickedAct m .done
+  | .pickedUndone => pickedAct m .undone
+  | .pickedRestore => pickedAct m .restore
+  -- Expire asks first, naming the number and the 7 days (BULK-05); what is chosen is let go once it is sure
+  | .pickedExpire => match applies m .expire m.chosen with
+    | [] => ({ m with error := noneApplies m.chosen.length .expire }, [])
+    | on => ({ m with asking := some ("", .expire, on, []), askingLeave := [], ask := .bulk on.length "" }, [])
+  | .pickedLeave => match m.chosenLists with
+    | [] => (m, [])
+    | picks => leaveVia m.letGo picks
+  | .pickedEverything => match m.chosenSenders with
+    | [] => (m, [])
+    | [(_, a)] => findFrom m.letGo a
+    | ss => findStart m.letGo (ss.map fun (_, a) => Vault.Bulk.Target.ofAddress a) s!"{ss.length} senders"
+  | _ => (m, [])
+
+/-! ## ⌘K (QCK-04) -/
+
+def commandStep (msg : Msg) (m : Model) : Step :=
+  let typedNow (s : String) : Command := { typed := s, shown := filter m.zone s m.open'.isSome }
+  match msg with
+  | .command => ({ m with command := some (typedNow "") }, [])
+  | .commandText s => ({ m with command := m.command.map fun _ => typedNow s }, [])
+  | .commandMove down => ({ m with command := m.command.map (·.move down) }, [])
+  | .commandClose => ({ m with command := none }, [])
+  | _ => (m, [])
+
+/-- What a line of the bar stands for, as the message its button or key sends. -/
+def Model.goes (m : Model) (g : Go) : List Msg :=
+  let one := m.open'.toList
+  let sender := ((m.open'.bind (m.held.rows[·]?)).bind (·.env)).map (·.sender.address)
+  match g with
+  | .done => one.map fun id => .act .done [id]
+  | .expire => [.expireAsk one]
+  | .everything => sender.toList.map Msg.findFrom
+  | .snooze => [.snooze one]
+  | .toread => [.act .toread one]
+  | .keep => [.keep one]
+  | .reply => [.answer false] | .replyAll => [.answer true] | .forward => [.pass]
+  | .unsubscribe => [.leaveAsk]
+  | .junk => [.report ((m.letter.map (·.label)).getD "" == "phishing") one]
+  | .next => [.move true] | .previous => [.move false]
+  | .compose => [.write] | .search => [.find] | .undo => [.undo]
+  | .chooseAll => [.pickAll] | .chooseFromHere => [.pickFromHere] | .letGo => [.letGo]
+  | .fetch => [.refresh] | .doneAll => [.sweepAsk]
+  | .place l => [.goTo l] | .drafts => [.drafts] | .bySender => [.groupInbox] | .lists => [.listsPage]
+  | .rules => [.rulesPage] | .blocked => [.page .blocked] | .boxes => [.page .boxes] | .settings => [.settings]
+  | .devices => [.page .devices]
+  -- what the bar names is shown on the preview, never acted on from here (QCK-04)
+  | .aim _ (.inl t) => match t with
+    | .address a => [.findFrom a]
+    | t => [.findAll [t] t.label]
+  | .aim _ (.inr q) => [.findQuery q]
+
+/-- Return or a click on a line: the bar closes, then the line does what it stands for. -/
+def Model.commandMsgs (m : Model) (i : Option Nat) : List Msg :=
+  match m.command with
+  | none => []
+  | some c => match c.shown[i.getD c.at']? with
+    | some e => .commandClose :: m.goes e.go
+    | none => []
+
 /-- Looks for it, from the newest mail again; what was fetched for the last search is still here. -/
 def look (m : Model) (l : Look) : Step :=
   let line := if l.junk && (l.asked.splitOn "in:junk").length == 1 then l.asked ++ " in:junk" else l.asked
@@ -383,7 +517,7 @@ def step (msg : Msg) (m : Model) : Step :=
   | .openMailboxes => ({ m with mailboxes := true }, [])
   | .closeMailboxes => ({ m with mailboxes := false }, [])
   | .goTo l =>
-    let (m, put) := putAway m
+    let (m, put) := putAway m.letGo
     let m := { m with lst := l, mailboxes := false, atDrafts := false, look := none, window := 100, open' := none, letter := none, page := .none, wanted := none }
     (fun ((m', cs) : Step) => (m', put ++ cs)) <|
     -- what is in these lists may be older than the mail this device holds
@@ -462,7 +596,7 @@ def step (msg : Msg) (m : Model) : Step :=
   | .meet a => meet m a
   | .addToCalendar => match m.letter.bind (·.meeting) with | some mt => (m, [.addEvent mt]) | none => (m, [])
   | .openOther id => openMessage m id
-  | .find => let (m, cs) := putAway m
+  | .find => let (m, cs) := putAway m.letGo
     ({ m with look := some (m.look.getD { junk := m.lst == .junk }), atDrafts := false, mailboxes := false, open' := none, letter := none, page := .none, error := "" }, cs ++ [.forget])
   | .findText s => ({ m with look := m.look.map ({ · with typed := s }), error := "" }, [])
   | .findNow => match m.look with
@@ -471,8 +605,8 @@ def step (msg : Msg) (m : Model) : Step :=
   | .findMore => match m.look with
     | some l => look m { l with want := l.want + 100 }
     | none => (m, [])
-  | .findEnd => ({ m with look := none, open' := none, letter := none, error := "" }, [.forget])
-  | .drafts => let (m, cs) := putAway m; tidy ({ m with atDrafts := true, look := none, mailboxes := false, open' := none, letter := none, page := .none, stale := true }, cs ++ [.forget])
+  | .findEnd => ({ m.letGo with look := none, open' := none, letter := none, error := "" }, [.forget])
+  | .drafts => let (m, cs) := putAway m.letGo; tidy ({ m with atDrafts := true, look := none, mailboxes := false, open' := none, letter := none, page := .none, stale := true }, cs ++ [.forget])
   | .write => let (m, cs) := putAway m; let (m, cs') := begin' m { sender := m.from' m.first }; (m, cs ++ cs')
   | .answer all => match answered? m with
     | none => (m, [])
@@ -570,7 +704,7 @@ def step (msg : Msg) (m : Model) : Step :=
     -- Expire asks first, naming the number and the 7 days (BULK-05)
     if a == .expire then ({ m with asking := some (target, a, ids, spare), askingLeave := [], ask := .bulk (Std.HashSet.ofList ids).size target }, [])
     else startBulk m target a ids spare
-  | .bulkSure => bulkSure m
+  | .bulkSure => bulkSure m.letGo
   | .bulkUndo id => undoSettled m id
   | .bulkDismiss id => match m.held.bulks.find? (·.id == id) with
     | some b => let b := { b with dismissed := true }; ({ m with held := m.held.setBulk b }, [.persist [b.atLine]])
@@ -584,6 +718,13 @@ def step (msg : Msg) (m : Model) : Step :=
   | .findAll .. | .findFrom _ | .findLists _ | .findWider | .findInclude _ | .findSender .. | .findGo _ | .findClose
   | .groupInbox | .groupDone _ | .groupLeave _ | .bySenderMode _ | .regroup | .boxAll _ | .findResults | .lookWindow | .findMoreSenders | .lookAll | .findFromNow _ => findStep msg m
   | .rulesPage | .showRuled _ | .moreRuled | .returnRuleAsk .. | .removeRuleAsk .. | .ruleSure | .listPageOf _ | .writeAgain _ | .leaveThen _ => ruleStep msg m
+  | .pick _ | .pickTo _ | .pickAll | .pickFromHere | .pickFrom _ | .letGo | .selectMode | .pickedDone | .pickedUndone | .pickedRestore | .pickedExpire | .pickedLeave
+  | .pickedEverything => chooseStep msg m
+  | .command | .commandText _ | .commandMove _ | .commandClose => commandStep msg m
+  -- handled in `stepAll`, as the messages they stand for
+  | .commandRun | .commandPick _ => (m, [])
+  | .findQuery q => if bulkable m.zone q then findQuery m q else (m, [])
+  | .letters on => ({ m with letters := on }, [.letters on])
   | .afterLeave i => idle <| match afterLeaves[i]? with
     | some s => ({ m with busy := "Saving" }, [.setPref m.gen (Json.mkObj [("afterLeave", s)])])
     | none => (m, [])
@@ -612,7 +753,8 @@ def step (msg : Msg) (m : Model) : Step :=
   | .did id name => ({ m with page := .did, whose := name, deeds := none, error := "" }, [.did m.gen id])
   | .lock => ({ clean m with me := m.me }, (if m.papers.any (·.dirty) then [.keep (m.papers.filter (·.dirty))] else []) ++ [.lock])
   | .signOutAsk => ({ m with ask := .signOut }, [])
-  | .signOut => ({ clean m with me := "", notices := false, unshown := false }, [.signOut m.me (m.net == .ok)])
+  -- signing out wipes this device's folder, its `no-letters` with it: the letters are on again (QCK-01)
+  | .signOut => ({ clean m with me := "", notices := false, unshown := false, letters := true }, [.signOut m.me (m.net == .ok)])
   | .atLogin on => ({ m with ask := .none }, [.atLogin on])
   | .tellMe on => idle ({ m with busy := if on then "Turning notifications on" else "Turning notifications off", error := "" }, [.tellMe m.gen on])
   | .revokeAsk id name => ({ m with ask := .revoke id name }, [])
@@ -671,12 +813,18 @@ def keepReady (was m : Model) : Model :=
     | some c => c.senders != m.senders || (was.syncing && !m.syncing && c.ver != m.held.ver)
     | none => true
   let m := if stale then { m with circle := some { ver := m.held.ver, senders := m.senders, recent := recent m.senders m.held } } else m
+  -- what is chosen is only what the list still draws: a row that left it (done elsewhere, a refresh) is no longer chosen
+  let m := if m.picked.isEmpty then m else
+    let still := m.chosen
+    if still.length == m.picked.size then m else { m with picked := Std.HashSet.ofList still }
   m.rebar
 
 /-- A step, and on a Mac the menu bar told when what it says has changed. -/
 def stepAll (msg : Msg) (m : Model) : Step :=
   let (m', cs) := match msg with
     | .host (.test what arg) => (tested what arg m).foldl (fun (m, cs) x => let (m', c) := step x m; (m', cs ++ c)) (m, [])
+    | .commandRun => (m.commandMsgs none).foldl (fun (m, cs) x => let (m', c) := step x m; (m', cs ++ c)) (m, [])
+    | .commandPick i => (m.commandMsgs (some i)).foldl (fun (m, cs) x => let (m', c) := step x m; (m', cs ++ c)) (m, [])
     | _ => step msg m
   let m' := keepReady m m'
   let s := barStatus m' ++ (match m'.login with | some true => " +" | some false => " -" | none => "")

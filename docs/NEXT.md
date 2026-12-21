@@ -7,7 +7,8 @@
 (Checked at v3's `main` on 2026-12-20. Stages 6 to 13 were read there too.)
 
 - **Shipped:** stage 1 (Everything from…), stage 2 (rules and unsubscribe fixes) and BULK-12 (All mail by sender), on TestFlight for iPhone, iPad and the Mac.
-- **Not started:** stage 3 (single keys, ⌘K, multi-select), stage 4 (`mvault bulk`) and stage 5 (split inboxes). SPEC has BULK and RULE sections but no QCK or SPL entries yet (`docs/SPEC.md:242,269`; `scripts/spec-lib.mjs:12`).
+- **Built, not shipped:** stage 3 (single keys, ⌘K, multi-select), with QCK-01 to QCK-05 in SPEC. The app pins LeanNative's `mailvault-qck` branch, which joins the five LeanNative changes of stage 3; it ships once they are merged there.
+- **Not started:** stage 4 (`mvault bulk`) and stage 5 (split inboxes). SPEC has no SPL entries yet.
 - **Undo send already exists, on the device (SEND-10).** Send closes the editor, the app waits 8 s (`app/App/Perform.lean:1278`), and Undo reopens the draft (`docs/SPEC.md:331-333`). One message at a time can be taken back (`app/App/Write.lean:93-94`). Leaving the app sends it at once (`app/App/Step.lean:183-187`).
 - **Stages 6 to 13** add the rest of Superhuman (see "Beyond the first plan"). Their questions were decided on 2026-12-20. Each stage still starts only on the owner's go.
 
@@ -185,8 +186,8 @@ This section says how much of Superhuman v3 has, and adds the rest to this plan.
 | Superhuman feature | Here | Where |
 |---|---|---|
 | Split inbox | Planned | Stage 5, now with a built-in Invitations split |
-| Keyboard shortcuts, ⌘K | Planned | Stage 3 |
-| Select all, select all from here, mass archive | Planned | Stage 3 (QCK-03), now with "Select all from here" |
+| Keyboard shortcuts, ⌘K | Built, not shipped | Stage 3 (QCK-01, QCK-02, QCK-04); ⌘K on an iPad and a Mac |
+| Select all, select all from here, mass archive | Built, not shipped | Stage 3 (QCK-03), with "Select all from here" |
 | Snooze | Shipped | LIFE-06/07 (`docs/SPEC.md:298-301`) |
 | Undo send | Shipped, 8 s fixed | SEND-10. A 5 to 30 s setting in stage 6 |
 | Send + Mark Done | New | Stage 6 |
@@ -936,7 +937,7 @@ The tables below are stages 1 to 5, and all their new entries are `p9`. Stages 6
 | Id | Entry (short form) | Proved by |
 |---|---|---|
 | QCK-01 | Single letters act on the chosen message, each as its button does | Journey "**j**, **j**, **e** [QCK-01]" |
-| QCK-02 | Letters typed in a field never act | Journey typing "e#u" in Search and a draft [QCK-02] |
+| QCK-02 | Letters typed in a field never act | Journey typing "exit#" in Search and a draft [QCK-02] |
 | QCK-03 | Several messages can be chosen, also all shown at once or all from here down; one action on them is one Undo | Journey [QCK-03] |
 | QCK-04 | ⌘K finds any action or place; a sender, list or query opens the bulk preview, never acts directly | app-tests over `Command.parse`; journey [QCK-04] |
 | QCK-05 | The chosen row stays in view | LeanNative testkit; journey [QCK-05] |

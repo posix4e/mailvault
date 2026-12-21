@@ -17,7 +17,7 @@ else export UI_DEVICE_TYPE="${UI_DEVICE_TYPE:-iPhone 17 Pro}" UI_OUT="${UI_OUT:-
 (cd "$ROOT/lean" && lake build mvault >/dev/null)
 (cd "$APP_DIR" && lake build journeys >/dev/null)
 CI="$APP_DIR/.lake/packages/leannative/framework/native/ci"
-[ $# -gt 0 ] || { if [ "$PAD" = 1 ]; then set -- beside; else set -- walking-day edges writing finding sorting; fi; }
+[ $# -gt 0 ] || { if [ "$PAD" = 1 ]; then set -- beside quick; else set -- walking-day edges writing finding sorting choosing; fi; }
 export UI_JOURNEY="$APP_DIR/.lake/build/bin/journeys $*"
 "$CI/ui-tests"
 # a step's title may end with the spec entries it shows; journey-qa would look for that number on the screen

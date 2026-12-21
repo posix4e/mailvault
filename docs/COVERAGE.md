@@ -3,7 +3,7 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-162 of 194 entries are cited.
+167 of 199 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
@@ -14,7 +14,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | 6 | 5 | 0 | no |
 | 7 | 1 | 0 | no |
 | 8 | 3 | 0 | no |
-| 9 | 21 | 21 | no |
+| 9 | 26 | 26 | no |
 
 ## SEAL
 
@@ -301,8 +301,8 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | BULK-01 | 9 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
 | BULK-02 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
 | BULK-03 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
-| BULK-04 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
-| BULK-05 | 9 | `app-tests/BulkTest.lean` |
+| BULK-04 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
+| BULK-05 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean` |
 | BULK-06 | 9 | `app-tests/BulkTest.lean` |
 | BULK-07 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
 | BULK-08 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean` |
@@ -319,3 +319,13 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | RULE-02 | 9 | `app-tests/BulkTest.lean`, `scripts/mvault-check`, `test/workers/rules.test.ts` |
 | RULE-03 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `scripts/mvault-check`, `test/workers/rules.test.ts` |
 | RULE-04 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean` |
+
+## QCK
+
+| Entry | Phase | Proof |
+|---|---|---|
+| QCK-01 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+| QCK-02 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+| QCK-03 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+| QCK-04 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+| QCK-05 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |

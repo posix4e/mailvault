@@ -3,6 +3,7 @@ import App.Letter
 import App.Access
 import Desk
 import BulkTest
+import QuickTest
 
 /-! # The app's core, on the Mac with no simulator: `lake exe apptest` -/
 
@@ -764,6 +765,7 @@ def junkScreensTest : StateT S IO Unit := do
 def main : IO UInt32 := do
   let ((), s) ← (do tests; trimTest; keptTest; anewTest; verdictTest; contactsTest; junkScreensTest; renewalTest; sortTests; openingTests; startTest; macTests : StateT S IO Unit).run {}
   let ((), more) ← BulkTest.all.run 0
-  let bad := s.bad + more
+  let ((), quick) ← QuickTest.all.run 0
+  let bad := s.bad + more + quick
   IO.println (if bad == 0 then "apptest: all hold" else s!"apptest: {bad} FAILED")
   return if bad == 0 then 0 else 1

@@ -13,6 +13,12 @@ def wide (m : Model) : Bool := m.idiom != "phone"
 def here (m : Model) : String := if m.idiom == "mac" then "this Mac" else if m.idiom == "pad" then "this iPad" else "this iPhone"
 def some' (c : Bool) (h : H) : List H := if c then [h] else []
 def idle (m : Model) : Bool := m.busy.isEmpty
+/-- Single-letter keys, unless they are off on this device (QCK-01). A key without ⌘ or ⌃ is the field's while one is
+typed in, so a letter never acts then (QCK-02). -/
+def letters (m : Model) (ks : List String) : List String := if m.letters then ks else []
+/-- No field is on the screen: ⌘A and ⇧⌘A, which a field being typed in would otherwise lose, are offered only then
+(QCK-03). -/
+def noField (m : Model) : Bool := m.look.isNone && m.editing.isNone && m.command.isNone && m.page == .none
 
 /-! ## Locked -/
 
@@ -59,25 +65,39 @@ def rowActions (m : Model) (r : Row) (k : Marks) : List H :=
        (actButton true (edge "bulk") s!"everything-{r.id}" "Everything from this sender…" "person.crop.rectangle.stack" .standard (.findFrom e.sender.address))
    | none => [])
 
+  -- choosing a row (QCK-03): items of its menu, the current row's with x and ⇧⌘A, and ⌘A on all of them while no field
+  -- is on the screen; and a ⌘-click or ⇧-click on the row. Only in the lists, not a search's results.
+def chooseActions (m : Model) (r : Row) : List H :=
+    if m.page != .none || m.look.isSome then [] else
+    let here := m.current == some r.id || (m.current.isNone && (m.shown[0]?).map (·.1.id) == some r.id)
+    let picked := m.picked.contains r.id
+    [ Html.keys (if here then letters m ["x"] else []) (actButton true .none s!"choose-{r.id}" (if picked then "Not chosen" else "Choose") (if picked then "circle" else "checkmark.circle") .tint (.pick r.id)),
+      Html.keys (if noField m then ["cmd+a"] else []) (actButton true .none s!"choose-all-{r.id}" "Choose all shown" "checklist" .standard .pickAll),
+      Html.keys (if here && noField m then ["cmd+shift+a"] else []) (actButton true .none s!"choose-from-{r.id}" "Select all from here" "arrow.down.to.line" .standard (.pickFrom r.id)),
+      Html.onClickWith "cmd" (.identified s!"cmd-click-{r.id}" (.button "Choose" .plain (some (.pick r.id)))),
+      Html.onClickWith "shift" (.identified s!"shift-click-{r.id}" (.button "Choose to here" .plain (some (.pickTo r.id)))) ]
+
 def rowView (m : Model) (r : Row) (k : Marks) : H :=
   let files := (r.env.map (·.attachments)).getD []
   let invites (a : Note) : Bool := a.type.toLower.startsWith "text/calendar" || a.type.toLower.startsWith "application/ics"
   let label := labelText (m.label r k)
-  let marks := (if files.any (!invites ·) then ["📎"] else []) ++
+  -- a chosen row says so: where the list stands beside the message it is not the list's selection, which is the open
+  -- message's row alone (QCK-03, QCK-05)
+  let marks := (if m.picked.contains r.id then ["chosen"] else []) ++ (if files.any (!invites ·) then ["📎"] else []) ++
     (if files.any invites then ["invitation"] else []) ++
     (match k.junk with | some w => [junkText w] | none => []) ++
     (if k.kept then ["kept"] else []) ++
     (match k.expires with | some e => if e ≤ m.now + WEEK then [s!"expires {shortTime m.zone m.now e}"] else [] | none => []) ++
     (match k.snooze with | some t => if t > m.now then [s!"back {shortTime m.zone m.now t}"] else [] | none => [])
   .identified s!"mail-{r.id}" <| .col <|
-    [ .row ([ Html.navigates (.button (rowTitle r) .plain (some (.select r.id))), .spacer ] ++
+    [ .row ([ Html.navigates (.button (rowTitle r) .plain (some (if m.selecting then .pick r.id else .select r.id))), .spacer ] ++
         some' (!label.isEmpty) (Html.tone .negative (.text label .caption2)) ++
         some' k.toread.isSome (sym "bookmark.fill" (Html.tone .tint (.text "to read" .caption2))) ++
         [ quiet (.text (shortTime m.zone m.now r.arrived) .caption2) ]),
       .text (match r.env with | some e => if e.subject.isEmpty then "(no subject)" else e.subject | none => if r.later then "" else "This message was changed or damaged.") .subheadline ] ++
     some' ((r.env.map (!·.preview.isEmpty)).getD false) (quiet (.text ((r.env.map (·.preview)).getD "") .caption)) ++
     some' (!marks.isEmpty) (quiet (.text (" · ".intercalate marks) .caption2)) ++
-    rowActions m r k
+    rowActions m r k ++ chooseActions m r
 
 /-! ## Sheets and questions -/
 
@@ -186,6 +206,8 @@ def linesView (m : Model) : H :=
       | n => [ .row [ .identified "labelled" (.text s!"{n} {if n == 1 then "looks" else "look"} like spam or phishing" .footnote), .spacer,
                       .identified "move-to-junk" (.button s!"Move {n} to Junk" .plain (if idle m then some .labelled else none)) ] ]) ++
     suggestionView m ++
+    -- how many are chosen, over the list, as the bar at its foot has room only for its buttons (QCK-03)
+    some' (!m.picked.isEmpty) (.identified "chosen-count" (Html.tone .tint (.text s!"{m.chosen.length} chosen" .footnote))) ++
     [ .identified "status" (quiet (.text (statusText m) .caption2)) ]
 
 /-- A vault that has never held mail (LST-20). -/
@@ -198,7 +220,7 @@ def emptyView (m : Model) : H :=
 
 def listBody (m : Model) : List H :=
   let rows := m.shown
-  let seen := rows.extract 0 m.window
+  let seen := m.drawn
   let more := rows.size > m.window || (m.edge m.lst).isSome
   let foot : H :=
     if m.paging then .progress "Fetching older mail"
@@ -207,7 +229,47 @@ def listBody (m : Model) : List H :=
     else quiet (.text "That is all." .caption)
   [ linesView m,
     if rows.isEmpty && !more then (if m.fetching || m.paging then .spacer else emptyView m)
-    else .list [ .section "" "" (seen.toList.map (fun (r, k) => Html.chosen (wide m && m.open' == some r.id) (rowView m r k)) ++ [ foot ]) ] ]
+    -- where the list stands beside the message only the open message's row is its selection, so that LeanNative, which
+    -- brings into view a row newly selected alone, keeps it in view as j and k move it over chosen rows (QCK-05); a
+    -- phone, whose list never stands beside a message, shows the chosen rows as selected
+    else .list [ .section "" "" (seen.toList.map (fun (r, k) => Html.chosen (if wide m then m.open' == some r.id else m.picked.contains r.id) (rowView m r k)) ++ [ foot ]) ] ]
+
+/-- The chosen rows' bar, in place of the Undo bar while any is chosen: what can be done to all of them, each with the key
+it has for one message; how many are chosen stands over the list (QCK-03). -/
+def pickedBar (m : Model) : List H :=
+  if m.picked.isEmpty then [] else
+  let lists := m.chosenLists.length
+  let b (symbol id label : String) (ks : List String) (msg : Msg) : H := sym symbol (Html.keys ks (.identified id (.button label .plain (if idle m then some msg else none))))
+  -- what the list offers, as the open message's bar does there: Restore in Recently expired, Not done in Done
+  let first : List H :=
+    if m.lst == .expired then [ b "arrow.uturn.backward" "chosen-restore" "Restore" [] .pickedRestore ]
+    else [ if m.lst == .done then b "arrow.uturn.backward" "chosen-undone" "Not done" (letters m ["e"]) .pickedUndone
+           else b "checkmark" "chosen-done" "Done" (letters m ["e"]) .pickedDone,
+           b "trash" "chosen-expire" "Expire" (letters m ["#"]) .pickedExpire ] ++
+      some' (lists > 0) (b "envelope.badge.shield.half.filled" "chosen-unsubscribe" s!"Unsubscribe from {lists}" [] .pickedLeave)
+  [ .toolbar (first ++
+      [ b "person.crop.rectangle.stack" "chosen-everything" "Everything from these senders…" (letters m ["u"]) .pickedEverything ] ++
+      -- the last one chosen and every row below it (QCK-03)
+      (match m.anchor with
+        | some a => [ sym "arrow.down.to.line" (.identified "chosen-from-here" (.button "Select all from here" .plain (some (.pickFrom a)))) ]
+        | none => []) ++
+      -- Escape is the text's while a message is written beside the list
+      [ sym "xmark" (Html.keys (if m.editing.isNone then ["escape"] else []) (.identified "let-go" (.button "Let go" .plain (some .letGo)))) ]) (placement := .bottom) ]
+
+/-- ⌘K's bar: a field that has the keyboard as it opens, and what it finds, filtered as it is typed. Up, down and Return
+reach the list over the field; Escape closes it (QCK-04). -/
+def commandSheet (m : Model) : H :=
+  match m.command with
+  | none => .spacer
+  | some c =>
+    .sheet "Commands" (some .commandClose)
+      [ Html.autofocus (.identified "command-field" (.input .plain "Command" "An action, a place, or done from:someone" c.typed Msg.commandText (some .commandRun))),
+        .row [ sym "chevron.up" (Html.keyOverField "up" (.identified "command-up" (.button "Previous" .plain (some (.commandMove false))))),
+               sym "chevron.down" (Html.keyOverField "down" (.identified "command-down" (.button "Next" .plain (some (.commandMove true))))), .spacer,
+               Html.keyOverField "return" (.identified "command-go" (.button "Go" .primary (if c.shown.isEmpty then none else some .commandRun))) ],
+        if c.shown.isEmpty then quiet (.text "Nothing has that name. A sender, a list or a search opens Everything from…: from:maya@example.com, list:news@example.com, done from:@shop.example." .footnote)
+        else .list [ .section "" "" (c.shown.zipIdx.map fun (e, i) =>
+          Html.chosen (i == c.at') (.identified s!"command-{i}" (.button e.label .plain (some (.commandPick i))))) ] ]
 
 /-- How far a search looked, so that "nothing" is never said while there is more (SRCH-06). -/
 def lookedText (m : Model) (l : Look) : String :=
@@ -244,7 +306,8 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
   let rows := (shown.extract 0 l.window).toList
   .screen (if l.junk then "Search Junk" else "Search") (some .findEnd)
     ([ .col <|
-        [ .identified "find" (.input .plain "Search mail" "Words, from:maya, has:attachment" l.typed Msg.findText (some .findNow)),
+        -- the field takes the keyboard as Search opens, not each time it is back on the screen after a result (QCK-02)
+        [ (if l.asked.isEmpty then Html.autofocus else id) (.identified "find" (.input .plain "Search mail" "Words, from:maya, has:attachment" l.typed Msg.findText (some .findNow))),
           .identified "find-now" (.button "Search" .primary (if l.typed.trimAscii.isEmpty then none else some .findNow)) ] ++
         some' l.running (.progress "") ++
         some' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++
@@ -255,27 +318,36 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
         some' more (.identified "show-more" (.button "Show 100 more" .plain (some .lookWindow))) ++
         some' (!l.asked.isEmpty && !l.running && !l.whole) (.identified "look-further" (.button "Look further back" .plain (some .findMore)))) ],
        snoozeSheet m, keepSheet m, if m.open'.isNone || wide m then askView m else .spacer,
-       if m.open'.isNone || wide m then findingSheet m else .spacer ])
+       if m.open'.isNone || wide m then findingSheet m else .spacer, commandSheet m,
+       .toolbar (some' (wide m) (sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command)))))) ])
     (largeTitle := false) (depth := if root then 1 else 0)
 
 def listView (m : Model) (root : Bool) : H :=
   let inbox := m.lst == .inbox
   let leading : List H := if root && inbox then [ .toolbar [ sym "tray.2" (.identified "mailboxes" (.button "Mailboxes" .plain (some .openMailboxes))) ] (placement := .leading) ] else []
-  let arrow (next : Bool) (symbol key id label : String) : H :=
-    .decorated { symbol, key } (.identified id (.button label .plain (if (m.beside next).isSome then some (.move next) else none)))
-  let arrows : List H := some' (wide m) (.toolbar [ arrow false "chevron.up" "up" "previous" "Previous message", arrow true "chevron.down" "down" "next" "Next message" ] (placement := .leading))
+  let arrow (next : Bool) (symbol key id label : String) (ks : List String) : H :=
+    .decorated { symbol, key, keys := ks } (.identified id (.button label .plain (if (m.beside next).isSome then some (.move next) else none)))
+  -- j and k beside the arrows, Return opens the first when none is open, Escape closes the one that is (QCK-01)
+  let arrows : List H := some' (wide m) (.toolbar ([ arrow false "chevron.up" "up" "previous" "Previous message" (letters m ["k"]),
+      arrow true "chevron.down" "down" "next" "Next message" (letters m ["j"] ++ if m.open'.isNone then ["return"] else []) ] ++
+      -- not while a reply is written beside the list: Escape there is the text's
+      some' (m.open'.isSome && m.picked.isEmpty && m.editing.isNone) (sym "xmark" (Html.key "escape" (.identified "close-message" (.button "Close message" .plain (some .close)))))) (placement := .leading))
   let trailing : List H := [ .toolbar <|
     some' (inbox || (boxOf m).isSome) (sym "checklist.checked" (.identified "done-all" (.button "Done all" .plain (if idle m && m.count m.lst > 0 then some .sweepAsk else none)))) ++
     some' (m.lst == .expiring && !m.shown.isEmpty) (sym "tray.full" (.identified "keep-all" (.button "Keep all" .plain (some (.keep (m.shown.toList.map (·.1.id))))))) ++
     -- all of it, not only what this device holds of it (BULK-05)
     some' (m.lst == .expired) (sym "arrow.uturn.backward" (.identified "restore-all" (.button "Restore all" .plain (if idle m && m.count .expired > 0 then some .bulkRestoreAsk else none)))) ++
-    [ sym "magnifyingglass" (Html.key "cmd+f" (.identified "search" (.button "Search mail" .plain (some .find)))) ] ++
-    [ sym "square.and.pencil" (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write)))) ] ++
+    [ sym "magnifyingglass" (Html.keys (letters m ["/"]) (Html.key "cmd+f" (.identified "search" (.button "Search mail" .plain (some .find))))) ] ++
+    [ sym "square.and.pencil" (Html.keys (letters m ["c"]) (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write))))) ] ++
+    -- ⌘K where there is room and most likely a keyboard (QCK-04); a phone chooses rows with Select, an iPad and a Mac
+    -- with x, ⌘-click, ⇧-click and a row's menu (QCK-03)
+    some' (wide m) (sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command))))) ++
+    some' (!wide m && (!m.shown.isEmpty || m.selecting)) (.identified "select" (.button (if m.selecting then "Cancel" else "Select") .plain (some .selectMode))) ++
     some' root (sym "gearshape" (Html.key "cmd+," (.identified "settings" (.button "Settings" .plain (some .settings))))) ]
   Html.key "cmd+shift+n" <|
   .screen m.lst.title (if root && !inbox then some (.goTo .inbox) else none)
-    (leading ++ arrows ++ trailing ++ undoBar m ++ listBody m ++ (if root then [ mailboxesSheet m ] else []) ++
-      [ snoozeSheet m, keepSheet m, if m.open'.isNone || wide m then askView m else .spacer, if m.open'.isNone || wide m then findingSheet m else .spacer ])
+    (leading ++ arrows ++ trailing ++ (if m.picked.isEmpty then undoBar m else pickedBar m) ++ listBody m ++ (if root then [ mailboxesSheet m ] else []) ++
+      [ snoozeSheet m, keepSheet m, if m.open'.isNone || wide m then askView m else .spacer, if m.open'.isNone || wide m then findingSheet m else .spacer, commandSheet m ])
     (onRefresh := some .refresh) (depth := if root && !inbox then 1 else 0)
 
 /-! ## A message -/
@@ -296,26 +368,28 @@ def attachmentView (m : Model) (i : Nat) (a : Note) : H :=
 
 def messageBar (m : Model) (r : Row) (k : Marks) : List H :=
   let ids := [r.id]
-  let b (symbol key id label : String) (msg : Msg) : H := .decorated { symbol, key } (.identified id (.button label .plain (some msg)))
+  let b (symbol key id label : String) (msg : Msg) (ks : List String := []) : H := .decorated { symbol, key, keys := letters m ks } (.identified id (.button label .plain (some msg)))
   let place : Placement := if wide m then .trailing else .bottom
   let open' := m.letter.isSome && r.env.isSome
   let e := r.env.getD default
   let more := (e.to ++ e.cc).filter fun p => !m.senders.mine p.address && !r.addresses.any (Vault.sameAddress p.address)
-  let answers : H := .toolbar ([ b "arrowshape.turn.up.left" "cmd+r" "reply" "Reply" (.answer false) ] ++
-    some' (!more.isEmpty) (b "arrowshape.turn.up.left.2" "cmd+shift+r" "reply-all" "Reply to all" (.answer true)) ++
-    [ b "arrowshape.turn.up.right" "cmd+shift+f" "forward" "Forward" .pass ])
+  -- the letters are those of QCK-01: e, h, l and # beside their chords, r, a and f for the answers
+  let answers : H := .toolbar ([ b "arrowshape.turn.up.left" "cmd+r" "reply" "Reply" (.answer false) ["r"] ] ++
+    some' (!more.isEmpty) (b "arrowshape.turn.up.left.2" "cmd+shift+r" "reply-all" "Reply to all" (.answer true) ["a"]) ++
+    [ b "arrowshape.turn.up.right" "cmd+shift+f" "forward" "Forward" .pass ["f"] ])
   if k.state == .expired then [ .toolbar [ b "arrow.uturn.backward" "ctrl+cmd+a" "restore" "Restore" (.act .restore ids) ] (placement := place) ] else
-  [ .toolbar ([ if k.done.isSome then b "arrow.uturn.backward" "ctrl+cmd+a" "undone" "Not done" (.act .undone ids) else b "checkmark" "ctrl+cmd+a" "done" "Done" (.act .done ids) ] ++
-      some' (!r.onlySent && k.junk.isNone) (if k.snooze.any (· > m.now) then b "clock.badge.xmark" "cmd+shift+s" "unsnooze" "Not snoozed" (.act .unsnooze ids)
-        else b "clock" "cmd+shift+s" "snooze" "Snooze" (.snooze ids)) ++
-      [ if k.toread.isSome then b "bookmark.slash" "cmd+shift+l" "to-read" "Not to read" (.act .untoread ids) else b "bookmark" "cmd+shift+l" "to-read" "To read" (.act .toread ids),
+  [ .toolbar ([ if k.done.isSome then b "arrow.uturn.backward" "ctrl+cmd+a" "undone" "Not done" (.act .undone ids) ["e"] else b "checkmark" "ctrl+cmd+a" "done" "Done" (.act .done ids) ["e"] ] ++
+      some' (!r.onlySent && k.junk.isNone) (if k.snooze.any (· > m.now) then b "clock.badge.xmark" "cmd+shift+s" "unsnooze" "Not snoozed" (.act .unsnooze ids) ["h"]
+        else b "clock" "cmd+shift+s" "snooze" "Snooze" (.snooze ids) ["h"]) ++
+      [ if k.toread.isSome then b "bookmark.slash" "cmd+shift+l" "to-read" "Not to read" (.act .untoread ids) ["l"] else b "bookmark" "cmd+shift+l" "to-read" "To read" (.act .toread ids) ["l"],
         if k.kept then b "tray.full.fill" "cmd+shift+k" "unkeep" "Not kept" (.act .unkeep ids) else b "tray.full" "cmd+shift+k" "keep" "Keep" (.keep ids),
-        b "trash" "cmd+delete" "expire" "Expire now" (.expireAsk ids) ]) (placement := place) ] ++ some' open' answers ++
+        -- # asks first, as the button does (QCK-01)
+        b "trash" "cmd+delete" "expire" "Expire now" (.expireAsk ids) ["#"] ]) (placement := place) ] ++ some' open' answers ++
   -- on a phone these are in the message; where there is a keyboard they have a key, and on a Mac a menu item (LST-18)
   some' (wide m && open' && !r.onlySent) (.toolbar ([ if k.junk.isSome then b "xmark.bin.fill" "cmd+shift+j" "bar-not-junk" "Not junk" (.notJunk ids)
         else b "xmark.bin" "cmd+shift+j" "bar-junk" "Move to Junk" (.report ((m.letter.map (·.label)).getD "" == "phishing") ids),
       -- u: all of this sender's mail (BULK-01)
-      b "person.crop.rectangle.stack" "u" "everything" "Everything from this sender…" (.findFrom e.sender.address) ] ++
+      b "person.crop.rectangle.stack" (if m.letters then "u" else "") "everything" "Everything from this sender…" (.findFrom e.sender.address) ] ++
       (match m.letter.bind (·.offer) with | some o => [ b "envelope.badge.shield.half.filled" "cmd+shift+u" "bar-unsubscribe" s!"Unsubscribe · {o.goesTo}" .leaveAsk ] | none => [])) (placement := .trailing))
 
 def bodyView (m : Model) (r : Row) : List H :=
@@ -443,6 +517,9 @@ def settingsView (m : Model) : H :=
           ([ .labeled "Vault" (hostOf m.origin), .labeled "Name" m.name,
              .identified "notices" (.toggle "Tell me about new mail" m.notices Msg.tellMe) ] ++
            some' m.unshown (.identified "unshown" (quiet (.text s!"{here m} does not show them. Allow them in its own Settings, under Notifications." .footnote))) ++
+           -- for this device alone (QCK-01)
+           [ .identified "letters" (.toggle "Single-letter keys" m.letters Msg.letters),
+             quiet (.text "With a keyboard: e Done, # Expire, u Everything from, h Snooze, l To read, j k next and previous, x choose, / Search, c write, r a f reply, to all, forward, z Undo. The keys with ⌘ stay." .footnote) ] ++
            (match m.login with | some on => [ .identified "at-login" (.toggle "Start at login" on Msg.atLogin) ] | none => []) ++ [
             .identified "lock" (.button "Lock" .plain (some .lock)), .identified "sign-out" (.button "Sign out" .destructive (some .signOutAsk)) ]),
         .section "On every device" "How long mail is kept is for mail still to come."
