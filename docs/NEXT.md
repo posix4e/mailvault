@@ -186,8 +186,8 @@ This section says how much of Superhuman v3 has, and adds the rest to this plan.
 | Superhuman feature | Here | Where |
 |---|---|---|
 | Split inbox | Planned | Stage 5, now with a built-in Invitations split |
-| Keyboard shortcuts, ⌘K | Planned | Stage 3 |
-| Select all, select all from here, mass archive | Planned | Stage 3 (QCK-03), now with "Select all from here" |
+| Keyboard shortcuts, ⌘K | Built, not shipped | Stage 3 (QCK-01, QCK-02, QCK-04); ⌘K on an iPad and a Mac |
+| Select all, select all from here, mass archive | Built, not shipped | Stage 3 (QCK-03), with "Select all from here" |
 | Snooze | Shipped | LIFE-06/07 (`docs/SPEC.md:298-301`) |
 | Undo send | Shipped, 8 s fixed | SEND-10. A 5 to 30 s setting in stage 6 |
 | Send + Mark Done | New | Stage 6 |

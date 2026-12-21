@@ -293,8 +293,8 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - **QCK-02** `p9` A letter typed into a field, such as Search or a draft, goes into the field and never acts.
 - **QCK-03** `p9` Several messages can be chosen, one at a time, all shown at once, or the chosen one and all below
   it. One action on them is one Undo, and Esc lets go of the choice.
-- **QCK-04** `p9` ⌘K finds any action or place by its name. A sender, list or query typed there opens the
-  "Everything from…" preview, and never acts on it directly.
+- **QCK-04** `p9` On an iPad or a Mac, ⌘K finds any action or place by its name. A sender, list or query typed there
+  opens the "Everything from…" preview, and never acts on it directly.
 - **QCK-05** `p9` The chosen row stays in view as the choice moves.
 
 ## LIFE: snooze, keep and expire

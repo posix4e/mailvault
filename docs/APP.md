@@ -154,7 +154,8 @@ files are in `~/Library/Containers/com.example.mailvault/Data`, its device key i
 
 **Keys.** The menu "Actions" lists those of what is on the screen. The same keys work on an iPad with a keyboard. A
 letter is a key beside the chord, on the same button (`Html.keys`); "Single-letter keys" in Settings turns the letters off
-on that device alone (a file `no-letters` in the app's folder), and the chords stay (QCK-01). A key with neither ⌘ nor ⌃
+on that device alone (a file `no-letters` in the app's folder, which signing out wipes with the rest, so the letters are
+on again), and the chords stay (QCK-01). Return, which opens the first message, is no letter and stays. A key with neither ⌘ nor ⌃
 is the field's while one is typed in, so a letter typed into Search or a draft never acts (QCK-02).
 
 | Key | Does | | Key | Does |
@@ -179,19 +180,25 @@ a field being typed in would otherwise lose its own ⌘A. With rows chosen, e, #
 first in the window, so its key is taken before the message's.
 
 **Choosing several** (`picked`, QCK-03). A ⌘-click or x chooses a row or lets it go, a ⇧-click chooses the rows from the
-last chosen to it, ⌘A every row shown, and "Select all from here" (⇧⌘A, or a row's menu) that row and every row below it:
-pure ranges over `Model.shown` (`fromHere`, `between`). A phone has Select, after which a tap chooses; ⌘K's button is on an iPad and a Mac. The bar at the
-bottom says "3 chosen" and offers Done, Expire (asked first), "Unsubscribe from N" (the chosen senders that are lists)
-and "Everything from these senders…", one sheet over all of them. Done and Expire go as one action on many
-(`startBulk`), so one Undo takes all of it back (BULK-04). Esc lets go, as do another list, Search and Drafts. Search's
-results are not chosen this way: the bar under a whole search acts on all of them (BULK-08).
+last chosen to it, ⌘A every row shown, and "Select all from here" (⇧⌘A, a row's menu, or the chosen rows' bar from the
+last one chosen) that row and every row below it: pure ranges over the rows the list draws (`Model.drawn`, its first
+`window`; `fromHere`, `between`), never mail that was not shown. A row that leaves the list is no longer chosen
+(`keepReady`). A phone has Select, after which a tap chooses, and shows the chosen rows as selected; where the list stands
+beside the message only the open message's row is selected, so that it stays in view as j and k move it, and a chosen row
+says "chosen". ⌘K's button is on an iPad and a Mac. The bar at the bottom says "3 chosen" and offers what the list does:
+Done (Not done in Done, Restore alone in Recently expired), Expire (asked first), "Unsubscribe from N" (the chosen senders
+that are lists) and "Everything from these senders…", one sheet over all of them. Done and Expire go as one action on many
+(`startBulk`), so one Undo takes all of it back (BULK-04); one that changes none of them says so and keeps them chosen. Esc
+lets go (not while a message is written beside the list), as do another list, Search and Drafts. Search's results are not
+chosen this way: the bar under a whole search acts on all of them (BULK-08).
 
 **⌘K** (`app/App/Command.lean`, QCK-04). A sheet whose field takes the keyboard as it opens (`Html.autofocus`), with
 about 30 actions and places. `filter` works out the list when the text changes, in `step`; up, down and Return reach the
 list over the field (`Html.keyOverField`), and Escape closes it. Text that names mail, such as "done from:@shop.example",
 "unsub from:news@shop.example" or "from:maya after:2026", is read by `parse` with `Vault.parse` and is the first line:
 one sender opens Everything from that sender, a domain or a list that target, anything else everything the query finds
-(`findQuery`). It only opens the preview; the bar never acts in bulk. The chosen line, like the open message's row, is
+(`findQuery`). It only opens the preview, and its line says "Everything from…" whatever the verb, as the preview is where
+the action is chosen; the bar never acts in bulk. The chosen line, like the open message's row, is
 `Html.chosen`, which LeanNative scrolls into view by as little as it takes (QCK-05).
 
 **The icon** says Up to date, Working, Locked, No connection, or what it needs: "Sign in again" or "Gmail must be connected
