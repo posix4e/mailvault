@@ -180,7 +180,7 @@ first in the window, so its key is taken before the message's.
 
 **Choosing several** (`picked`, QCK-03). A ⌘-click or x chooses a row or lets it go, a ⇧-click chooses the rows from the
 last chosen to it, ⌘A every row shown, and "Select all from here" (⇧⌘A, or a row's menu) that row and every row below it:
-pure ranges over `Model.shown` (`fromHere`, `between`). A phone has Select, after which a tap chooses. The bar at the
+pure ranges over `Model.shown` (`fromHere`, `between`). A phone has Select, after which a tap chooses; ⌘K's button is on an iPad and a Mac. The bar at the
 bottom says "3 chosen" and offers Done, Expire (asked first), "Unsubscribe from N" (the chosen senders that are lists)
 and "Everything from these senders…", one sheet over all of them. Done and Expire go as one action on many
 (`startBulk`), so one Undo takes all of it back (BULK-04). Esc lets go, as do another list, Search and Drafts. Search's

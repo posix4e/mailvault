@@ -81,7 +81,7 @@ def rowView (m : Model) (r : Row) (k : Marks) : H :=
   let files := (r.env.map (·.attachments)).getD []
   let invites (a : Note) : Bool := a.type.toLower.startsWith "text/calendar" || a.type.toLower.startsWith "application/ics"
   let label := labelText (m.label r k)
-  let marks := (if files.any (!invites ·) then ["📎"] else []) ++
+  let marks := (if m.picked.contains r.id then ["chosen"] else []) ++ (if files.any (!invites ·) then ["📎"] else []) ++
     (if files.any invites then ["invitation"] else []) ++
     (match k.junk with | some w => [junkText w] | none => []) ++
     (if k.kept then ["kept"] else []) ++
@@ -89,7 +89,6 @@ def rowView (m : Model) (r : Row) (k : Marks) : H :=
     (match k.snooze with | some t => if t > m.now then [s!"back {shortTime m.zone m.now t}"] else [] | none => [])
   .identified s!"mail-{r.id}" <| .col <|
     [ .row ([ Html.navigates (.button (rowTitle r) .plain (some (if m.selecting then .pick r.id else .select r.id))), .spacer ] ++
-        some' (m.picked.contains r.id) (sym "checkmark.circle.fill" (Html.tone .tint (.text "chosen" .caption2))) ++
         some' (!label.isEmpty) (Html.tone .negative (.text label .caption2)) ++
         some' k.toread.isSome (sym "bookmark.fill" (Html.tone .tint (.text "to read" .caption2))) ++
         [ quiet (.text (shortTime m.zone m.now r.arrived) .caption2) ]),
@@ -205,6 +204,8 @@ def linesView (m : Model) : H :=
       | n => [ .row [ .identified "labelled" (.text s!"{n} {if n == 1 then "looks" else "look"} like spam or phishing" .footnote), .spacer,
                       .identified "move-to-junk" (.button s!"Move {n} to Junk" .plain (if idle m then some .labelled else none)) ] ]) ++
     suggestionView m ++
+    -- how many are chosen, over the list, as the bar at its foot has room only for its buttons (QCK-03)
+    some' (!m.picked.isEmpty) (.identified "chosen-count" (Html.tone .tint (.text s!"{m.chosen.length} chosen" .footnote))) ++
     [ .identified "status" (quiet (.text (statusText m) .caption2)) ]
 
 /-- A vault that has never held mail (LST-20). -/
@@ -228,15 +229,13 @@ def listBody (m : Model) : List H :=
     if rows.isEmpty && !more then (if m.fetching || m.paging then .spacer else emptyView m)
     else .list [ .section "" "" (seen.toList.map (fun (r, k) => Html.chosen ((wide m && m.open' == some r.id) || m.picked.contains r.id) (rowView m r k)) ++ [ foot ]) ] ]
 
-/-- The chosen rows' bar, in place of the Undo bar while any is chosen: "3 chosen", then what can be done to all of them,
-each with the key it has for one message (QCK-03). -/
+/-- The chosen rows' bar, in place of the Undo bar while any is chosen: what can be done to all of them, each with the key
+it has for one message; how many are chosen stands over the list (QCK-03). -/
 def pickedBar (m : Model) : List H :=
   if m.picked.isEmpty then [] else
-  let n := m.chosen.length
   let lists := m.chosenLists.length
   let b (symbol id label : String) (ks : List String) (msg : Msg) : H := sym symbol (Html.keys ks (.identified id (.button label .plain (if idle m then some msg else none))))
-  [ .toolbar ([ .identified "chosen-count" (.text s!"{n} chosen" .footnote),
-      b "checkmark" "chosen-done" "Done" (letters m ["e"]) .pickedDone,
+  [ .toolbar ([ b "checkmark" "chosen-done" "Done" (letters m ["e"]) .pickedDone,
       b "trash" "chosen-expire" "Expire" (letters m ["#"]) .pickedExpire ] ++
       some' (lists > 0) (b "envelope.badge.shield.half.filled" "chosen-unsubscribe" s!"Unsubscribe from {lists}" [] .pickedLeave) ++
       [ b "person.crop.rectangle.stack" "chosen-everything" "Everything from these senders…" (letters m ["u"]) .pickedEverything,
@@ -255,7 +254,7 @@ def commandSheet (m : Model) : H :=
                Html.keyOverField "return" (.identified "command-go" (.button "Go" .primary (if c.shown.isEmpty then none else some .commandRun))) ],
         if c.shown.isEmpty then quiet (.text "Nothing has that name. A sender, a list or a search opens Everything from…: from:maya@example.com, list:news@example.com, done from:@shop.example." .footnote)
         else .list [ .section "" "" (c.shown.zipIdx.map fun (e, i) =>
-          Html.chosen (i == c.at') (.identified s!"command-{i}" (.row [ .button e.label .plain (some (.commandPick i)), .spacer, quiet (.text e.key .caption) ]))) ] ]
+          Html.chosen (i == c.at') (.identified s!"command-{i}" (.button e.label .plain (some (.commandPick i))))) ] ]
 
 /-- How far a search looked, so that "nothing" is never said while there is more (SRCH-06). -/
 def lookedText (m : Model) (l : Look) : String :=
@@ -304,7 +303,7 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
         some' (!l.asked.isEmpty && !l.running && !l.whole) (.identified "look-further" (.button "Look further back" .plain (some .findMore)))) ],
        snoozeSheet m, keepSheet m, if m.open'.isNone || wide m then askView m else .spacer,
        if m.open'.isNone || wide m then findingSheet m else .spacer, commandSheet m,
-       .toolbar [ sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command)))) ] ])
+       .toolbar (some' (wide m) (sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command)))))) ])
     (largeTitle := false) (depth := if root then 1 else 0)
 
 def listView (m : Model) (root : Bool) : H :=
@@ -323,9 +322,10 @@ def listView (m : Model) (root : Bool) : H :=
     some' (m.lst == .expired) (sym "arrow.uturn.backward" (.identified "restore-all" (.button "Restore all" .plain (if idle m && m.count .expired > 0 then some .bulkRestoreAsk else none)))) ++
     [ sym "magnifyingglass" (Html.keys (letters m ["/"]) (Html.key "cmd+f" (.identified "search" (.button "Search mail" .plain (some .find))))) ] ++
     [ sym "square.and.pencil" (Html.keys (letters m ["c"]) (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write))))) ] ++
-    [ sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command)))) ] ++
-    -- a phone, or an iPad without a keyboard, chooses rows with Select; a Mac with ⌘-click and ⇧-click (QCK-03)
-    some' (m.idiom != "mac" && (!m.shown.isEmpty || m.selecting)) (.identified "select" (.button (if m.selecting then "Cancel" else "Select") .plain (some .selectMode))) ++
+    -- ⌘K where there is room and most likely a keyboard (QCK-04); a phone chooses rows with Select, an iPad and a Mac
+    -- with x, ⌘-click, ⇧-click and a row's menu (QCK-03)
+    some' (wide m) (sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command))))) ++
+    some' (!wide m && (!m.shown.isEmpty || m.selecting)) (.identified "select" (.button (if m.selecting then "Cancel" else "Select") .plain (some .selectMode))) ++
     some' root (sym "gearshape" (Html.key "cmd+," (.identified "settings" (.button "Settings" .plain (some .settings))))) ]
   Html.key "cmd+shift+n" <|
   .screen m.lst.title (if root && !inbox then some (.goTo .inbox) else none)
