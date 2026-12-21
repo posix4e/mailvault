@@ -155,6 +155,29 @@ def main (args : List String) : IO UInt32 := do
   let ok := k4.rulings.length == 50 && whole k4.held == M && took ≤ most 600
   IO.println s!"{if ok then "ok  " else "FAIL"} 200 journal lines of 50 senders ruled on: the last is opened, {k4.rulings.length} senders, {took} ms (at most {most 600}) [LST-21]"
   unless ok do bad := bad + 1
+  -- an old journal is mostly lines that say nothing any more, and the vault's answers are among them: a start writes it
+  -- again with a line for each message, and what was answered is in that line (LST-21)
+  let op : Op := { id := "op-1", what := .act .done [hexId 1, hexId 2], made := T0, usual := T0 }
+  let h ← IO.FS.Handle.mk (dir / "journal") .append
+  h.putStrLn op.line.compress
+  h.putStrLn (Json.mkObj [("acked", Json.mkObj [("op", "op-1"), ("changed", toJson [hexId 1, hexId 2])])]).compress
+  let waits : Op := { id := "op-2", what := .act .toread [hexId 3], made := T0, usual := T0 }
+  h.putStrLn waits.line.compress
+  for n in List.range 1500 do h.putStrLn (Json.mkObj [("seq", toJson (M + n))]).compress
+  h.flush
+  let count : IO Nat := do return ((← IO.FS.readFile (dir / "journal")).splitOn "\n").filter (!·.isEmpty) |>.length
+  let was ← count
+  let k5 ← MV.load d.ring T0 (← MV.readOpened d.key)
+  let now ← count
+  let t ← IO.monoMsNow
+  let k6 ← MV.load d.ring T0 (← MV.readOpened d.key)
+  let took := (← IO.monoMsNow) - t
+  let done (k : MV.Kept) (n : Nat) : Bool := ((k.held.rows[hexId n]?).bind (·.marks.done)).isSome
+  let same := k6.held.rows.fold (init := true) fun ok id r => ok && (k5.held.rows[id]?).map (·.marks) == some r.marks
+  let ok := was > 2000 && now ≤ M + 10 && done k5 1 && done k6 1 && done k6 2 && !done k6 3 && same && k6.held.rows.size == M && whole k6.held == M
+    && k6.held.ops.map (·.id) == ["op-2"] && k6.rulings.length == 50 && took ≤ most 2000
+  IO.println s!"{if ok then "ok  " else "FAIL"} a journal of {was} lines is written again as {now}, what the vault answered is still so, what waits still waits, and the start after it takes {took} ms (at most {most 2000}) [LST-21]"
+  unless ok do bad := bad + 1
   -- the search words are put together once in an hour, also when the app was ended and started in between (LST-21)
   let d1 ← MV.tidyDue T0
   let d2 ← MV.tidyDue (T0 + 60000)

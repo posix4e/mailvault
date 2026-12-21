@@ -195,8 +195,13 @@ def tidied (lines : Array Json) (held : Held) : Array Json := Id.run do
     match key with
     | some k => unless seen.contains k do
         seen := seen.insert k
-        -- a row's marks as they are now: what was acknowledged since it came is in them already when the vault says so
-        out := l :: out
+        -- a row's marks as they are now: what the vault answered since the line was written goes with its answer, so the
+        -- line says it itself
+        let now := do
+          let item ← (l.getObjVal? "row").toOption
+          let r ← held.rows[(← (item.getObjValAs? String "id").toOption)]?
+          return Json.mkObj [("row", Row.itemNow item r.marks)]
+        out := now.getD l :: out
     | none => pure ()
   return out.toArray ++ (held.ops.map (·.line)).toArray
 
@@ -296,6 +301,8 @@ def writeOpened (device : CryptoKit.PrivateKey) (items : Array Json) (had : Had)
   writeWhole ((← root) / "rows") (nonce ++ sealed)
 
 def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
+  let size : IO UInt64 := do try return (← ((← root) / "journal").metadata).byteSize catch _ => return 0
+  let before ← size
   let lines ← timed "journal read" journal fun l => some l.size
   -- which messages to keep, decided before any is unsealed: unsealing every one of 400,000 took a minute and a half
   let peek := lines.foldl (fun h l => h.line ring l (openIt := false)) ({} : Held)
@@ -349,10 +356,13 @@ def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
   k := { k with held := k.held.opened opened, later := (order.extract FIRST order.size).filterMap (last[·]?)
                 items := k.held.rows.fold (init := #[]) (fun acc id _ => match last[id]? with | some j => acc.push j | none => acc)
                 had, news := !order.isEmpty }
-  -- acknowledged marks live in the lines after their rows, so it is tidied only when nothing was acknowledged since
-  let settled := !(lines.any fun l => (l.getObjVal? "acked").toOption.isSome)
-  if (settled && lines.size > 2 * k.held.rows.size + 500) || (settled && keep.isSome) then
-    writeWhole ((← root) / "journal") (String.join ((tidied lines k.held).toList.map fun l => l.compress ++ "\n")).toUTF8
+  -- lines that say nothing any more are most of an old journal, and reading them was most of a start: 44,879 lines for
+  -- 3,307 messages took 3 seconds. It waited for a journal with no answer of the vault's in it, which never came (LST-21)
+  if lines.size > 2 * k.held.rows.size + 500 || keep.isSome then
+    let fewer := tidied lines k.held
+    -- not when a line was added since it was read: that line would be lost, and the next start tidies as well
+    timed "journal tidied" (writing.atomically do
+      if (← size) == before then writeWhole ((← root) / "journal") (String.join (fewer.toList.map fun l => l.compress ++ "\n")).toUTF8) fun _ => some fewer.size
   return k
 
 /-- Opens what a start left unopened, some at a time on a thread of its own, and stops when the device is locked or signed

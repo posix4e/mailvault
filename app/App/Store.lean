@@ -152,6 +152,15 @@ def Row.ofItem? (ring : Vault.Ring) (j : Json) (openIt : Bool := true) (had : Ha
             (if openIt then (Vault.ofBase64? w).bind (Vault.openWhy ring id ((g Nat "epoch").getD 0)) else none)
         return { level := ← g String "level", how := (g String "how").getD "rules", sure := (g Bool "sure").getD false, reasons := reasons.getD [] } }
 
+/-- What the vault said of a message, with its marks as they are held now. A tidied journal keeps this of it, so that what
+the vault answered since the line was written is not lost with the answer (LST-21). -/
+def Row.itemNow (item : Json) (m : Marks) : Json :=
+  let n (o : Option Nat) : Json := toJson o
+  let was := (item.getObjValAs? String "state").toOption.getD "live"
+  let state := if m.state == .expired then "expired" else if was == "expired" then "live" else was
+  [("state", Json.str state), ("done", n m.done), ("snooze", n m.snooze), ("toread", n m.toread), ("junk", toJson m.junk), ("kept", Json.bool m.kept),
+   ("expires", n m.expires), ("left", n m.left), ("cleared", Json.bool m.cleared)].foldl (fun j (k, v) => j.setObjVal! k v) item
+
 /-! ## Lists -/
 
 inductive Lst where
