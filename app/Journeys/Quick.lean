@@ -41,28 +41,32 @@ def quick (start : IO System) : Journey :=
       see "14 messages"
       checkpoint "01-j-j-e" "After j, j and e the list says '14 messages'"
 
-    step "Typed into Search, 'e#u' stays in the field and nothing is done: the list still says '14 messages' [QCK-02]" do
+    step "Typed into Search, 'exit#' stays in the field and nothing is done: the list still says '14 messages' [QCK-02]" do
       pressKey "/"
       waitFor (.field "Search mail") 20
       click (Find.field "Search mail")
       pressKey "e"
+      pressKey "x"
+      pressKey "i"
+      pressKey "t"
       pressKey "#"
-      pressKey "u"
-      holds "Search mail" "e#u"
-      checkpoint "02-search" "'Search mail' holds 'e#u', and nothing was done"
+      holds "Search mail" "exit#"
+      checkpoint "02-search" "'Search mail' holds 'exit#', and nothing was done"
       pressKey "cmd+["
       reads "14 messages" 20
 
-    step "Typed into a draft's 'Subject', 'e#u' stays there, and the list still says '14 messages' [QCK-02]" do
+    step "Typed into a draft's 'Subject', 'exit#' stays there, and the list still says '14 messages' [QCK-02]" do
       pressKey "c"
       waitFor (.field "Subject") 20
       click (Find.field "Subject")
       pressKey "e"
+      pressKey "x"
+      pressKey "i"
+      pressKey "t"
       pressKey "#"
-      pressKey "u"
-      holds "Subject" "e#u"
+      holds "Subject" "exit#"
       reads "14 messages"
-      checkpoint "03-draft" "The draft's 'Subject' holds 'e#u', beside '14 messages'"
+      checkpoint "03-draft" "The draft's 'Subject' holds 'exit#', beside '14 messages'"
       click "Discard"
       click (Find.button "Discard")
       reads "No message chosen" 20

@@ -937,7 +937,7 @@ The tables below are stages 1 to 5, and all their new entries are `p9`. Stages 6
 | Id | Entry (short form) | Proved by |
 |---|---|---|
 | QCK-01 | Single letters act on the chosen message, each as its button does | Journey "**j**, **j**, **e** [QCK-01]" |
-| QCK-02 | Letters typed in a field never act | Journey typing "e#u" in Search and a draft [QCK-02] |
+| QCK-02 | Letters typed in a field never act | Journey typing "exit#" in Search and a draft [QCK-02] |
 | QCK-03 | Several messages can be chosen, also all shown at once or all from here down; one action on them is one Undo | Journey [QCK-03] |
 | QCK-04 | ⌘K finds any action or place; a sender, list or query opens the bulk preview, never acts directly | app-tests over `Command.parse`; journey [QCK-04] |
 | QCK-05 | The chosen row stays in view | LeanNative testkit; journey [QCK-05] |
