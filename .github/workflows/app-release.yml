@@ -89,9 +89,6 @@ jobs:
       team-id: ${{ vars.APPLE_TEAM_ID }}
       prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
       what-to-test: docs/testflight-what-to-test.txt
-      notes-line: "echo 'Compiled with lean-silicon (native ARM64 app, stdlib, runtime, and pure-Lean ObjC adapters).'"
-      lean-silicon: ~/.gemini/antigravity/scratch/lean-silicon/build/v435/lean-silicon
-      lean-silicon-strict: true
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}
     secrets:
@@ -123,9 +120,6 @@ jobs:
       team-id: ${{ vars.APPLE_TEAM_ID }}
       prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
       what-to-test: docs/testflight-what-to-test.txt
-      notes-line: "echo 'Compiled with lean-silicon (native ARM64 app, stdlib, runtime, and pure-Lean ObjC adapters).'"
-      lean-silicon: ~/.gemini/antigravity/scratch/lean-silicon/build/v435/lean-silicon
-      lean-silicon-strict: true
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}
     secrets:
