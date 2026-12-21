@@ -13,14 +13,15 @@ def seeAt (words : String) : UI Unit := do
   unless ← scrollTo (exactly words) do failure s!"\"{words}\" cannot be scrolled into view"
   see words
 
-/-- The line is on the screen and can be seen, not only somewhere in a list that runs past its edge. -/
-def inView (words : String) (within : Float := 10) : UI Unit := do
+/-- The line is on the screen and can be seen, not only somewhere in a list that runs past its edge: a button, or with
+`text` a line that reads so. -/
+def inView (words : String) (within : Float := 10) (text := false) : UI Unit := do
   recordAction s!"\"{words}\" in view"
-  waitUntil within s!"\"{words}\" is not in view" do return (← state (.button words)).hittable
+  waitUntil within s!"\"{words}\" is not in view" do return (← state (if text then exactly words else .button words)).hittable
 
 def quick (start : IO System) : Journey :=
   journey "Quick controls"
-    "On an iPad with a keyboard, Alex goes down the Inbox with j and marks a message done with e, types letters into Search and a draft without acting on anything, chooses two messages and marks both done with one Undo, and opens everything from a sender with ⌘K."
+    "On an iPad with a keyboard, Alex goes down the Inbox with j and marks a message done with e, types letters into Search and a draft without acting on anything, chooses two messages and marks both done with one Undo, opens everything from a sender with ⌘K, and goes down to the last message with every row chosen."
     (slug := "quick")
   where
     let mail ← start
@@ -109,13 +110,29 @@ def quick (start : IO System) : Journey :=
       click "Close"
       reads "14 messages" 20
 
+    step "With every row chosen, j down to the last message keeps it in view: 'Proof pages for the autumn catalogue' [QCK-05]" do
+      pressKey "cmd+a"
+      reads "14 chosen" 10
+      -- down the whole list, over rows that are all chosen: the open one alone is the list's selection, which it follows
+      for _ in [0:16] do
+        pressKey "j"
+        pause 0.5
+      waitUntil 10 "'Next message' is still enabled at the last message" do return !(← state (.button "Next message")).enabled
+      inView PROOFS (text := true)
+      -- the count over the list has scrolled away: the rows say it
+      checkpoint "09-last-in-view" "The rows say 'chosen', and 'Proof pages for the autumn catalogue' is open with its row in view"
+      click "Let go"
+      gone "14 chosen" 10
+
     step "In ⌘K's list, the line chosen with the down key stays in view, down to 'Devices and assistants' [QCK-05]" do
       pressKey "cmd+k"
       waitFor (.field "Command") 20
       offers "Devices and assistants" 10
-      for _ in [0:40] do pressKey "down"
+      for _ in [0:40] do
+        pressKey "down"
+        pause 0.1
       inView "Devices and assistants"
-      checkpoint "09-in-view" "'Devices and assistants' is chosen and in view"
+      checkpoint "10-in-view" "'Devices and assistants' is chosen and in view"
       pressKey "return"
       titled "Devices and assistants" 20
 
