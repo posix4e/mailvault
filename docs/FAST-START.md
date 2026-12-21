@@ -121,6 +121,37 @@ it is not opened again. `openRest` writes it after it has opened what was missin
 - **Make the key once.** `ck_hpke_open` rebuilds the private key from its 32 bytes at every call; a handle
   made once for each epoch halves the curve work for A's background thread and for every sync.
 
+## Build 165 on the owner's Mac, 21 December 2026
+
+After #8 (the senders ruled on and each draft opened once, from their last line):
+
+```
+rows kept from before: 184 ms, 3587
+journal read: 3154 ms, 44879
+journal lines of senders ruled on: 0 ms, 4060
+journal lines of drafts: 0 ms, 392
+journal read, rows held: 3415 ms, 3307
+senders ruled on, opened: 112
+drafts, opened: 5
+```
+
+The list is ready about 3.6 seconds after launch, against 36 to 38 seconds on build 163. Processor time
+for the whole start fell from about 43 seconds to 4.5. That confirms the cause: 4,060 lines of senders
+ruled on, each opened at every start.
+
+What is left is the journal itself: 44,879 lines for 3,307 messages, and 3.15 of the 3.4 seconds is
+reading and parsing them. The journal was written again without its dead lines only when no answer of
+the vault's was in it, because a message's marks after an answer lived in the answer's line. A journal
+in use always has one, so it was never tidied.
+
+### C. A tidied journal says each message's marks itself (this pull request)
+
+`Row.itemNow` writes a message's line with its marks as they are held, so the answers can go with the
+other dead lines. A start now tidies whenever the journal is more than twice its messages and 500 lines,
+unless a line was added while it was read. The first start after the update still reads the long
+journal; the one after it reads about 3,400 lines. `loadtest` shows it with a journal that has an answer
+and a waiting action in it. Not yet measured on the owner's Mac.
+
 ## How LST-21 is shown
 
 - A journey on the Simulator: unlock, end the app, start it again with a journal of 3,000 messages at ten
