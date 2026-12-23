@@ -2,11 +2,11 @@
 name = "app"
 defaultTargets = ["App"]
 
-# LeanNative's mailvault-qck: the Mac's menu bar and release, and several keys on a node, autofocus, keys over a field, the chosen row kept in view and shifted keys (stage 3).
+# LeanNative main: DarwinRt.UvNet, lost-keys fix (#160), and stage 3 keyboard/Mac support.
 [[require]]
 name = "leannative"
 git = "https://github.com/LeanNative/leannative.git"
-rev = "387c58fbd57712bb1ff973dd41744e1031211ce7"
+rev = "b7eb9f86f098df64f8fa7917f06d9b0bd20c1a9f"
 subDir = "framework/lean"
 
 [[require]]

@@ -74,9 +74,9 @@ jobs:
   release:
     needs: tested
     if: inputs.mac != 'only'
-    uses: LeanNative/leannative/.github/workflows/ios-release.yml@387c58fbd57712bb1ff973dd41744e1031211ce7
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@b7eb9f86f098df64f8fa7917f06d9b0bd20c1a9f
     with:
-      leannative: 387c58fbd57712bb1ff973dd41744e1031211ce7
+      leannative: b7eb9f86f098df64f8fa7917f06d9b0bd20c1a9f
       add-to-build-number: 60
       runs-on: laptop
       linux-runs-on: laptop
@@ -103,9 +103,9 @@ jobs:
   mac:
     needs: [tested, release]
     if: ${{ !cancelled() && inputs.mac != 'no' && needs.tested.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
-    uses: LeanNative/leannative/.github/workflows/ios-release.yml@387c58fbd57712bb1ff973dd41744e1031211ce7
+    uses: LeanNative/leannative/.github/workflows/ios-release.yml@b7eb9f86f098df64f8fa7917f06d9b0bd20c1a9f
     with:
-      leannative: 387c58fbd57712bb1ff973dd41744e1031211ce7
+      leannative: b7eb9f86f098df64f8fa7917f06d9b0bd20c1a9f
       platform: macos
       # App Store Connect has builds of the Swift app + prior private-repo builds (up to 159)
       add-to-build-number: 160
