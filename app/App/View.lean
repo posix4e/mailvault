@@ -215,7 +215,7 @@ def neverHeld (m : Model) : Bool := !m.fetching && m.held.rows.isEmpty && m.held
 
 def emptyView (m : Model) : H :=
   if m.lst == .inbox && neverHeld m then
-    .empty "Your vault is empty" "tray" "Mail that arrives from now on shows here. To bring your mail over from the MailVault you have now, run `mvault import` on your Mac. Nothing is copied until you do." []
+    .empty "Your vault is empty" "tray" "Mail that arrives from now on shows here. To bring your mail over from the MailVault you have now, run \"mvault import\" on your Mac. Nothing is copied until you do." []
   else .empty "Nothing here" "tray" (if m.lst == .inbox then "The Inbox is done." else "") []
 
 def listBody (m : Model) : List H :=
