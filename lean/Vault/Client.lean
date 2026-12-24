@@ -54,6 +54,15 @@ private def adviceFor (code : String) (j : Json) : String :=
   | "invalid_token" => "The sign-in to the vault is over. Sign in again."
   | _ => "The vault did not take the request."
 
+/-- Whether it goes in by a service token, as an assistant may (CLI-17). -/
+def Server.byToken (s : Server) : Bool := s.access.contains "cf-access-client-id"
+
+/-- What to do when Cloudflare Access lets nobody through: the owner signs in again, an assistant's token is replaced. -/
+def Server.shut (s : Server) : Ask α :=
+  if s.byToken then
+    fail "service-token" "Cloudflare Access did not take the service token. It may have run out or been deleted, or the vault's Access application has no Service Auth policy for it. The owner gives a new one with `mvault --as NAME token`."
+  else fail "sign-in" "Cloudflare Access wants a sign-in: run `cloudflared access login` with the vault's address."
+
 /-- One request. The answer's body, when the vault said yes. `bytes`: a body that is not JSON. -/
 def Server.raw (s : Server) (method path : String) (credential : Option ByteArray := none) (body : Option Json := none)
     (more : Array String := #[]) (bytes : ByteArray := .empty) : Ask ByteArray := do
@@ -63,10 +72,11 @@ def Server.raw (s : Server) (method path : String) (credential : Option ByteArra
   let (status, got) ← orElse (s.http method (s.origin ++ path) (s.access ++ auth ++ type ++ more) sent)
     (fail "no-connection" "The vault did not answer. Check the address and the connection.")
   if status == 200 ∨ status == 206 then return got
-  if 300 ≤ status ∧ status < 400 then fail "sign-in" "Cloudflare Access wants a sign-in: run `cloudflared access login` with the vault's address."
+  if 300 ≤ status ∧ status < 400 then s.shut
   match (String.fromUTF8? got).bind (Json.parse · |>.toOption) with
   | some j => let code := (j.getObjValAs? String "error").toOption.getD "unavailable"; fail code (adviceFor code j)
-  | none => fail "unavailable" "What answered is not the vault, or the vault could not do it just now."
+  -- the vault refuses in JSON; a page is Access's own refusal of a token
+  | none => if s.byToken ∧ (status == 401 ∨ status == 403) then s.shut else fail "unavailable" "What answered is not the vault, or the vault could not do it just now."
 
 def Server.json (s : Server) (method path : String) (credential : Option ByteArray := none) (body : Option Json := none) : Ask Json := do
   match (String.fromUTF8? (← s.raw method path credential body)).bind (Json.parse · |>.toOption) with

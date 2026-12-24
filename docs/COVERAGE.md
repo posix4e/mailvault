@@ -3,7 +3,7 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-167 of 199 entries are cited.
+169 of 201 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
@@ -14,7 +14,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | 6 | 5 | 0 | no |
 | 7 | 1 | 0 | no |
 | 8 | 3 | 0 | no |
-| 9 | 26 | 26 | no |
+| 9 | 28 | 28 | no |
 
 ## SEAL
 
@@ -271,9 +271,9 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | Entry | Phase | Proof |
 |---|---|---|
 | CLI-01 | 2 | none |
-| CLI-02 | 2 | `test/workers/keys.test.ts` |
+| CLI-02 | 2 | `scripts/mvault-check`, `test/workers/keys.test.ts` |
 | CLI-03 | 4 | none |
-| CLI-04 | 4 | `test/workers/send.test.ts` |
+| CLI-04 | 4 | `scripts/mvault-check`, `test/workers/send.test.ts` |
 | CLI-05 | 5 | `test/workers/proofs.test.ts` |
 | CLI-06 | 4 | `scripts/mvault-check`, `test/workers/proofs.test.ts` |
 | CLI-11 | 2 | `scripts/mvault-check` |
@@ -282,6 +282,8 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | CLI-14 | 4 | `app-tests/Core.lean` |
 | CLI-15 | 2 | `scripts/mvault-check` |
 | CLI-16 | 2 | `scripts/mvault-check` |
+| CLI-17 | 9 | `scripts/mvault-check` |
+| CLI-18 | 9 | `scripts/mvault-check` |
 
 ## MIG
 

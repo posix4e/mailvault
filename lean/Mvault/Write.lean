@@ -31,12 +31,12 @@ def drafts (s : Server) (o : Options) : Ask Json := do
       | none => [("error", Json.str "could-not-be-opened")]).toArray)]
 
 private def body (o : Options) : Ask (Option String) := do
-  match o.values.lookup "--body" with
-  | none => return none
-  | some f =>
-    let text ← orElse (if f == "-" then do return some (← (← IO.getStdin).readToEnd) else do return some (← IO.FS.readFile f)) (fail "bad-request" "The file that --body names cannot be read as text.")
-    if text.any (·.utf8ByteSize > MOST_TEXT) then fail "too-large" "The text of a message can be 512 KB."
-    return text
+  let text ← match o.written, o.values.lookup "--body" with
+    | some t, _ => pure (some t)
+    | none, none => pure none
+    | none, some f => orElse (if f == "-" then do return some (← (← IO.getStdin).readToEnd) else do return some (← IO.FS.readFile f)) (fail "bad-request" "The file that --body names cannot be read as text.")
+  if text.any (·.utf8ByteSize > MOST_TEXT) then fail "too-large" "The text of a message can be 512 KB."
+  return text
 
 private def line? (o : Options) (name : String) : Ask (Option String) := do
   match o.values.lookup name with
@@ -44,6 +44,24 @@ private def line? (o : Options) (name : String) : Ask (Option String) := do
   | some l => match people l with
     | .ok _ => return some l
     | .error p => fail "bad-request" s!"{name}: \"{p}\" is not an address."
+
+/-- An answer to that message as the app begins one (SEND-01), and the owner's addresses it was for. -/
+private def answering (s : Server) (me : Session) (id : String) (all : Bool) (sender : Option Mailbox) : Ask Draft := do
+  if me.ring.isEmpty then fail "not-allowed" "To answer a message it has to be read first, and this assistant has no --read."
+  let m ← message s me id
+  let some b := ((m.part 0).bind String.fromUTF8?).bind (Json.parse · |>.toOption) | fail "damaged" "This message could not be opened."
+  let some row := (← field (α := Array Json) (← s.json "POST" "/api/rows" me.credential (Json.mkObj [("ids", toJson [id])])) "items")[0]? | fail "unknown" "The vault has no such message."
+  let some e := openEnvelope me.ring id (← field row "epoch") (← bytesField row "envelope") | fail "damaged" "This message could not be opened."
+  let get {α} [FromJson α] (j : Json) (k : String) (d : α) : α := (j.getObjValAs? α k).toOption.getD d
+  let box (j : Json) : Mailbox := ⟨get j "name" "", get j "address" ""⟩
+  let boxes (k : String) : List Mailbox := (get e k ([] : List Json)).map box
+  let date := (← (IO.Process.output { cmd := "/bin/date", args := #["-r", toString (get row "arrived" 0 / 1000), "+%-d %b %Y at %H:%M"] } : IO _)).stdout.trimAscii.toString
+  let mine := get row "addresses" ([] : List String) ++ (sender.map (·.address)).toList
+  let a : Answered := { id, sender := box (get e "from" Json.null), replyTo := boxes "replyTo", to := boxes "to", cc := boxes "cc", subject := get e "subject" "", messageId := get e "messageId" "",
+                        references := get e "references" [], date, text := get b "text" "" }
+  -- without one named the owner chooses in the app, unless it came to one address alone
+  let from' := sender.getD (match get row "addresses" ([] : List String) with | [x] => ⟨"", x⟩ | _ => {address := ""})
+  return reply a all (fun x => mine.any (sameAddress x)) from'
 
 /-- Written again in the same words it is the same draft, and there is one (CLI-04): its id is made from them. -/
 def draft (s : Server) (o : Options) (id : Option String) : Ask Json := do
@@ -56,8 +74,16 @@ def draft (s : Server) (o : Options) (id : Option String) : Ask Json := do
     | some { version, draft := some d, .. } => pure (version, d)
     | some _ => fail "damaged" "This draft could not be opened."
     | none => fail "unknown" "There is no such draft."
-  let (version, d) := was.getD (0, {})
-  if was.isNone && (to.isNone || text.isNone) then fail "bad-request" "Say whom it is for and what it says: --to WHO --body FILE."
+  let answers := o.values.lookup "--reply"
+  if was.isSome && answers.isSome then fail "bad-request" "A draft is an answer from the start: write a new one."
+  if was.isNone && ((to.isNone && answers.isNone) || text.isNone) then fail "bad-request" "Say whom it is for and what it says: --to WHO --body FILE."
+  let (version, d) ← match was, answers with
+    | some w, _ => pure w
+    | none, none => pure (0, {})
+    | none, some i => pure (0, ← answering s me i (o.flags.contains "--all") sender)
+  -- what is said goes above what is quoted
+  let text := if was.isNone && answers.isSome then text.map (· ++ d.text) else text
+  if text.any (·.utf8ByteSize > MOST_TEXT) then fail "too-large" "The text of a message can be 512 KB, with what is quoted."
   let d := { d with to := to.getD d.to, cc := cc.getD d.cc, text := text.getD d.text, subject := (o.values.lookup "--subject").getD d.subject, sender := sender.getD d.sender }
   let e ← s.json "GET" "/api/epoch" me.credential
   let epoch ← field (α := Nat) e "epoch"
