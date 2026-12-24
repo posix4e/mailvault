@@ -8,7 +8,8 @@
 
 - **Shipped:** stage 1 (Everything from…), stage 2 (rules and unsubscribe fixes) and BULK-12 (All mail by sender), on TestFlight for iPhone, iPad and the Mac.
 - **Built, not shipped:** stage 3 (single keys, ⌘K, multi-select), with QCK-01 to QCK-05 in SPEC. The app pins LeanNative's `mailvault-qck` branch, which joins the five LeanNative changes of stage 3; it ships once they are merged there.
-- **Not started:** stage 4 (`mvault bulk`) and stage 5 (split inboxes). SPEC has no SPL entries yet.
+- **Built, not shipped:** stage 5 (split inboxes), with SPL-01 to SPL-05 in SPEC and migration 0016. Hiding what splits take from the Inbox, which was optional, is left out. Migrations of later stages move up one.
+- **Not started:** stage 4 (`mvault bulk`).
 - **Undo send already exists, on the device (SEND-10).** Send closes the editor, the app waits 8 s (`app/App/Perform.lean:1278`), and Undo reopens the draft (`docs/SPEC.md:331-333`). One message at a time can be taken back (`app/App/Write.lean:93-94`). Leaving the app sends it at once (`app/App/Step.lean:183-187`).
 - **Stages 6 to 13** add the rest of Superhuman (see "Beyond the first plan"). Their questions were decided on 2026-12-20. Each stage still starts only on the owner's go.
 

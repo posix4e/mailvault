@@ -210,6 +210,13 @@ def openWhy (r : Ring) (id : String) (epoch : Nat) (sealed : ByteArray) : Option
   let plain ← (← r.at epoch).key.open info s!"verdict\n{id}\n{epoch}".toUTF8 sealed
   (Json.parse (← String.fromUTF8? plain) >>= fromJson?).toOption
 
+/-- What a split searches for: sealed by the device that pinned it, for every device to open (SPL-03). -/
+def sealSplit (epoch : Nat) (to : PublicKey) (id line : String) : IO (Option ByteArray) :=
+  to.seal info s!"split\n{id}\n{epoch}".toUTF8 line.toUTF8
+
+def openSplit (r : Ring) (id : String) (epoch : Nat) (sealed : ByteArray) : Option String := do
+  String.fromUTF8? (← (← r.at epoch).key.open info s!"split\n{id}\n{epoch}".toUTF8 sealed)
+
 /-- A file's sealed pieces: the same as `fileOf` in src/send/send.ts opens. -/
 def sealFile (key : SymmetricKey) (file : String) (bytes : ByteArray) : Option (List ByteArray) :=
   let n := pieceCount bytes.size

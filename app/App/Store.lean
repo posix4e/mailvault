@@ -1,5 +1,6 @@
 import Std.Data.HashMap
 import Vault.Client
+import Vault.Fold
 import App.Time
 
 /-! # What a device holds, and what each action does to it
@@ -179,6 +180,23 @@ def Lst.key : Lst → String
 def Lst.title : Lst → String
   | .inbox => "Inbox" | .expiring => "Expiring" | .toread => "To read" | .snoozed => "Snoozed" | .sent => "Sent" | .done => "Done" | .junk => "Junk"
   | .all => "All mail" | .expired => "Recently expired" | .box a => a
+
+/-- The splits that are built in: parts of the Inbox, told by what this device holds of each message (SPL-05). -/
+inductive Cut where
+  /-- From the owner's contacts; written by no person; with an invitation. -/
+  | people | automated | invites
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+def Cut.every : List Cut := [.people, .automated, .invites]
+def Cut.key : Cut → String | .people => "people" | .automated => "automated" | .invites => "invitations"
+def Cut.title : Cut → String | .people => "People" | .automated => "Automated" | .invites => "Invitations"
+
+/-- Whether a message of the Inbox is in it. `contacts`: their addresses, folded. -/
+def Cut.takes (c : Cut) (contacts : Std.HashSet String) (r : Row) : Bool :=
+  r.env.any fun e => match c with
+    | .people => contacts.contains (Vault.fold e.sender.address)
+    | .automated => e.auto
+    | .invites => e.invite.isSome
 
 def WEEK : Nat := 7 * DAY
 

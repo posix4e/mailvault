@@ -158,6 +158,8 @@ structure Look where
   (BULK-08). Worked out when what was found or what is held changed (`barVer`), never for a drawing. -/
   bar : Option (Nat × Nat × Nat) := none
   barVer : Nat := 0
+  /-- It is this pinned split on the screen: only what is still in the Inbox is drawn (SPL-04). -/
+  split : Option String := none
   deriving Inhabited
 
 /-- A sender the owner has ruled on: blocked, or known (src/sort/senders.ts). -/
@@ -225,6 +227,26 @@ structure Rule where
   /-- How many messages it caught that are still in the vault. -/
   caught : Nat := 0
   deriving Repr, BEq, Inhabited
+
+/-- A search pinned beside the Inbox (SPL-01): what was typed, opened from what the vault keeps sealed. -/
+structure Split where
+  id : String
+  line : String
+  deriving Repr, BEq, Inhabited
+
+/-- What a split looks for: its words, in the Inbox. -/
+def Split.query (s : Split) : String :=
+  if (Vault.parse 0 s.line).any (·.term == .inn "inbox") then s.line else "in:inbox " ++ s.line
+
+/-- A built-in split's rows, kept from one step to the next as the list they come from is (`keepReady`). -/
+structure CutRows where
+  cut : Cut
+  ver : Nat
+  at' : Nat
+  edge : Edge
+  rulings : List Ruling
+  rows : Array (Row × Marks)
+  deriving Inhabited
 
 /-- What a rule's kind does, in words. -/
 def Rule.does (r : Rule) : String := if r.goesTo == "expire30" then "marked done and expires in 30 days" else "marked done"
@@ -341,6 +363,13 @@ structure Model where
   counts : List (String × Nat) := []
   prefs : Prefs := {}
   lst : Lst := .inbox
+  /-- The part of the Inbox on the screen: a split that is built in (SPL-05). -/
+  cut : Option Cut := none
+  cutRows : Option CutRows := none
+  /-- The pinned splits, the first pinned first; and how many each found when it last looked through everything, and when
+  that was (SPL-01). -/
+  splits : List Split := []
+  splitCounts : List (String × Nat × Nat) := []
   /-- Lists that were paged further than the device holds everything: where each ends now; `none` inside: it has ended. -/
   edges : List (Lst × Edge) := []
   window : Nat := 100
@@ -567,6 +596,8 @@ inductive Host where
   | sent (gen : Nat) (id sending state code : String)
   | meeting (gen : Nat) (id : String) (m : Meeting) | labels (gen : Nat) (js : List Judgment)
   | sortedBefore (rulings : List Ruling) (boxes : List String)
+  /-- The pinned splits, and how many each had found: as this device kept them; and as the vault has them now (SPL-01). -/
+  | splitsBefore (ss : List Split) (counts : List (String × Nat × Nat)) | splits (gen : Nat) (ss : List Split)
   /-- Something at the vault changed many messages: they are asked for. -/
   | nudge (gen : Nat)
   | sorted (gen : Nat) (rulings : List Ruling) (boxes : List String) | caught (gen : Nat) (rows : List Row)
@@ -683,6 +714,9 @@ inductive Msg where
   | letters (on : Bool)
   /-- ⌘K's bar (QCK-04): opened; what is typed; the chosen line down or up; Return, or a line clicked; closed. -/
   | command | commandText (s : String) | commandMove (down : Bool) | commandRun | commandPick (i : Nat) | commandClose
+  /-- Splits (SPL): a built-in one; a pinned one; all of the built-in one on the screen, on the preview; the search on the
+  screen pinned, and one unpinned. -/
+  | cutTo (c : Cut) | openSplit (id : String) | cutAll | pinSplit | unpinSplit (id : String)
   /-- Everything a query finds, on the "Everything from…" preview, from ⌘K's bar (QCK-04, BULK-08). -/
   | findQuery (line : String)
   deriving Inhabited
@@ -755,6 +789,8 @@ inductive Cmd where
   | rules (gen : Nat)
   /-- Makes rules, or with `none` removes them: a sender or `@domain`, and "done" or "expire30"; then the rules again. -/
   | setRules (gen : Nat) (rs : List (String × Option String))
+  /-- Pins what was typed as a split, sealed here; takes one away; then the splits again: `Host.splits` (SPL-01, SPL-03). -/
+  | pinSplit (gen : Nat) (line : String) | unpinSplit (gen : Nat) (id : String)
   /-- A page of what a rule caught: `Host.ruled`. -/
   | ruled (gen : Nat) (mark : String) (after : Option String)
   /-- What a rule caught back to the Inbox, 500 to an operation, these ids for them: `Host.returned`. -/
@@ -786,16 +822,32 @@ def Model.edge (m : Model) (l : Lst) : Edge :=
   -- each begins (BULK-10)
   | none => if l == .expired then some UNPAGED else if l == .expiring then some UNBEGUN else if l.ascending || (match l with | .box _ => true | _ => false) then none else m.held.floor
 
-def Model.shown (m : Model) : Array (Row × Marks) :=
+/-- The list itself, before a split takes its part of it. -/
+def Model.list (m : Model) : Array (Row × Marks) :=
   match m.listed with
   | some s => if s.ver == m.held.ver && s.holds m.lst (m.edge m.lst) m.now then s.rows else m.held.shown m.lst (m.edge m.lst) m.now
   | none => m.held.shown m.lst (m.edge m.lst) m.now
+
+/-- The built-in split on the screen: a part of the Inbox, and of no other list. -/
+def Model.cutNow (m : Model) : Option Cut := if m.lst == .inbox then m.cut else none
+
+def Model.cutting (m : Model) (c : Cut) : Array (Row × Marks) :=
+  let contacts : Std.HashSet String := m.rulings.foldl (fun s r => if r.block then s else s.insert (Vault.fold r.sender)) {}
+  m.list.filter fun (r, _) => c.takes contacts r
+
+/-- What the list on the screen shows: all of it, or the split's part (SPL-05). -/
+def Model.shown (m : Model) : Array (Row × Marks) :=
+  match m.cutNow with
+  | none => m.list
+  | some c => match m.cutRows, m.listed with
+    | some k, some s => if k.cut == c && k.ver == m.held.ver && k.ver == s.ver && k.at' == s.at' && k.edge == s.edge && s.holds m.lst (m.edge m.lst) m.now then k.rows else m.cutting c
+    | _, _ => m.cutting c
 
 /-- The vault's number with what waits counted in, or, before the vault has said one, what is here. -/
 def Model.count (m : Model) (l : Lst) : Nat :=
   match m.counts.lookup l.key with
   | some n => ((n : Int) + m.held.drift m.now l).toNat
-  | none => if l == m.lst && (m.edge l).isNone then m.shown.size else (m.held.shown l none m.now).size
+  | none => if l == m.lst && (m.edge l).isNone then m.list.size else (m.held.shown l none m.now).size
 
 def plural (n : Nat) (one many : String) : String := if n == 1 then s!"1 {one}" else s!"{n} {many}"
 

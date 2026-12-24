@@ -50,6 +50,7 @@ private def adviceFor (code : String) (j : Json) : String :=
   | "own" => "That is one of your own addresses or domains."
   | "not-mine" => "No mail has come to that address, and it is in none of your domains."
   | "too-many" => "There can be 50 boxes."
+  | "splits-full" => "There can be 50 splits. Unpin one first."
   | "unavailable" => "The vault could not do it just now. Try again."
   | "invalid_token" => "The sign-in to the vault is over. Sign in again."
   | _ => "The vault did not take the request."

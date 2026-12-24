@@ -189,4 +189,74 @@ def finding (start : IO System) : Journey :=
       gone "A rule: new mail from nadia@ferreira-arch.example is marked done as it comes." 60
       back
 
+/-- The splits section is at the foot of the Mailboxes sheet. -/
+def openSplit' (words : String) : UI Unit := do
+  click "Mailboxes"
+  recordAction s!"click \"{words}\" among the splits"
+  let it : Find := .button ("^" ++ escapeRegex words ++ "( ·.*)?$")
+  unless ← scrollTo it do failure s!"\"{words}\" is not among the splits"
+  tap it
+
+def splitting (start : IO System) : Journey :=
+  journey "Splits"
+    "Alex sees the Inbox's invitations alone, pins a search beside the Inbox, opens it again with its count and marks all of it done from the preview, and unpins it."
+    (slug := "splits")
+  where
+    let mail ← start
+
+    step "Mailboxes has 'People', 'Automated' and 'Invitations' under 'Splits'; 'Invitations' shows 'Invitation: Site walk-through (revised)' alone of the Inbox [SPL-05]" do
+      startsWithItsMail mail
+      click "Mailboxes"
+      findDown (.button "Invitations") "Invitations"
+      findDown (.button "People") "People"
+      findDown (.button "Automated") "Automated"
+      checkpoint "01-splits" "'People', 'Automated' and 'Invitations' stand under 'Splits'"
+      click "Close"
+      openSplit' "Invitations"
+      titled "Invitations"
+      reads WALK 30
+      gone PROOFS
+      checkpoint "02-invitations" "'Invitations' shows 'Site walk-through (revised)'"
+      openSplit' "People"
+      titled "People"
+      reads "Inbox mail from your contacts shows here."
+
+    step "'Pin as split' on the search 'from:maya' puts it beside the Inbox; opened from there it finds '2 messages' in the Inbox, and Mailboxes then says 'from:maya · 2' and when [SPL-01]" do
+      goTo "Inbox"
+      click "Search mail"
+      searchFor "from:maya"
+      reads "2 messages found. All 15 looked through." 40
+      click "Pin as split"
+      offers "Unpin" 30
+      back
+      openSplit' "from:maya"
+      titled "from:maya"
+      reads "2 messages found. All 15 looked through." 40
+      reads PROOFS
+      reads INVOICE
+      checkpoint "03-pinned" "'from:maya' found '2 messages'"
+      back
+      click "Mailboxes"
+      let counted : Find := .button "^from:maya · 2 \\(.+\\)$"
+      unless ← scrollTo counted do failure "the split does not say how many it found"
+      checkpoint "04-counted" "Under 'Splits' stands 'from:maya'"
+      click "Close"
+
+    step "Its 'Done all…' opens the preview with '2 found from 1 address'; 'Mark 2 done' takes both out of the split, and 'Unpin' takes the split away" do
+      openSplit' "from:maya"
+      reads "2 messages found. All 15 looked through." 40
+      click "Done all…"
+      reads "2 found from 1 address" 60
+      click "Mark 2 done"
+      readsFrom "2 marked done" 30
+      gone PROOFS 30
+      gone INVOICE 30
+      click "Unpin"
+      gone "Unpin" 30
+      back
+      reads "13 messages" 30
+      click "Mailboxes"
+      findDown (.button "Automated") "Automated"
+      gone "from:maya"
+
 end Day

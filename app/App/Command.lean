@@ -16,7 +16,7 @@ open Vault.Bulk (Target)
 inductive Go where
   | done | expire | everything | snooze | toread | keep | reply | replyAll | forward | unsubscribe | junk
   | next | previous | compose | search | undo | chooseAll | chooseFromHere | letGo | fetch | doneAll
-  | place (l : Lst) | drafts | bySender | lists | rules | blocked | boxes | settings | devices
+  | place (l : Lst) | cut (c : Cut) | split (id : String) | drafts | bySender | lists | rules | blocked | boxes | settings | devices
   /-- Mail named by what was typed: on the "Everything from…" preview, never acted on at once. -/
   | aim (verb : String) (a : Target ⊕ String)
   deriving Repr, BEq, Inhabited
@@ -54,6 +54,7 @@ def entries : List Entry :=
     { label := "Fetch the mail", words := ["refresh", "sync"], go := .fetch },
     { label := "Done all", words := ["sweep", "clear", "inbox", "archive"], go := .doneAll } ] ++
   Lst.every.map (fun l => { label := l.title, words := ["go", "list", "mailbox"], go := .place l }) ++
+  Cut.every.map (fun c => { label := c.title, words := ["go", "split", "inbox"], go := .cut c }) ++
   [ { label := "Drafts", words := ["go", "writing"], go := .drafts },
     { label := "By sender", words := ["go", "senders", "group"], go := .bySender },
     { label := "Lists", words := ["go", "newsletters", "unsubscribe"], go := .lists },
@@ -116,14 +117,14 @@ def aimLabel : Target ⊕ String → String
   | .inr q => s!"Everything “{q}” finds…"
 
 /-- What the bar lists for what was typed: a target first when the text names one, then the entries it matches, those
-that need an open message only while there is one. Worked out when the text changes, never for a drawing. -/
-def filter (zone : Int) (typed : String) (message : Bool) : List Entry :=
+that need an open message only while there is one. `more`: places of the owner's own, the pinned splits. Worked out when the text changes, never for a drawing. -/
+def filter (zone : Int) (typed : String) (message : Bool) (more : List Entry := []) : List Entry :=
   let parsed := parse zone typed
   let aim := parsed.toList.map fun (v, a) => ({ label := aimLabel a, go := .aim v a } : Entry)
   let words := match parsed with
     | some (v, _) => if v.isEmpty then typed else ((typed.trimAscii.toString.splitOn " ").headD "")
     | none => typed
-  let found := entries.filter fun e => (message || !e.needsMessage) && e.matches words
+  let found := (entries ++ more).filter fun e => (message || !e.needsMessage) && e.matches words
   -- the more words that begin a word of its name, not only of its other names, the higher; then a name that begins
   -- with what was typed
   let typedLow := words.trimAscii.toString.toLower

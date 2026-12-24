@@ -3,7 +3,7 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-169 of 201 entries are cited.
+174 of 206 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
@@ -14,7 +14,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | 6 | 5 | 0 | no |
 | 7 | 1 | 0 | no |
 | 8 | 3 | 0 | no |
-| 9 | 28 | 28 | no |
+| 9 | 33 | 33 | no |
 
 ## SEAL
 
@@ -331,3 +331,13 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | QCK-03 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
 | QCK-04 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
 | QCK-05 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+
+## SPL
+
+| Entry | Phase | Proof |
+|---|---|---|
+| SPL-01 | 9 | `app/Journeys/Finding.lean` |
+| SPL-02 | 9 | `app-tests/SplitTest.lean` |
+| SPL-03 | 9 | `test/workers/splits.test.ts` |
+| SPL-04 | 9 | `app-tests/SplitTest.lean` |
+| SPL-05 | 9 | `app-tests/SplitTest.lean`, `app/Journeys/Finding.lean` |

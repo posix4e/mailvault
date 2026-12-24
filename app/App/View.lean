@@ -184,13 +184,28 @@ def mailboxesView (m : Model) : List H :=
   let bySender := Html.chosen (wide m && m.page == .bySender) (Html.symbol "person.2" (.identified "box-by-sender" (Html.navigates (.button "By sender" .plain (some .groupInbox)))))
   (fun (ls : List H) => ls.take 1 ++ [bySender] ++ (ls.take 5).drop 1 ++ [drafts] ++ ls.drop 5 ++ boxes) <| Lst.every.map fun l =>
     let n := m.count l
-    Html.chosen (wide m && !m.atDrafts && l == m.lst) (.identified s!"box-{l.key}" (Html.navigates (.button (if n == 0 then l.title else s!"{l.title} · {n}") .plain (some (.goTo l)))))
+    Html.chosen (wide m && !m.atDrafts && l == m.lst && m.cutNow.isNone && (m.look.bind (·.split)).isNone) (.identified s!"box-{l.key}" (Html.navigates (.button (if n == 0 then l.title else s!"{l.title} · {n}") .plain (some (.goTo l)))))
+
+/-- The splits: those built in, and those pinned, each with what it found when it last looked through everything (SPL-01). -/
+def splitsSection (m : Model) : H :=
+  let here' := wide m && !m.atDrafts && m.look.isNone
+  .section "Splits" ""
+    (Cut.every.map (fun c => Html.chosen (here' && m.cutNow == some c) (sym (match c with | .people => "person" | .automated => "gearshape.2" | .invites => "calendar")
+        (.identified s!"split-{c.key}" (Html.navigates (.button c.title .plain (some (.cutTo c))))))) ++
+     m.splits.map fun s =>
+      let label := match m.splitCounts.lookup s.id with
+        | some (n, at') => s!"{s.line} · {n} ({shortTime m.zone m.now at'})"
+        | none => s.line
+      Html.chosen (wide m && (m.look.bind (·.split)) == some s.id) (sym "pin" (.identified s!"split-{s.id}" (Html.navigates (.button label .plain (some (.openSplit s.id)))))))
 
 def mailboxesSheet (m : Model) : H :=
-  if !m.mailboxes then .spacer else .sheet "Mailboxes" (some .closeMailboxes) [ .list [ .section "" "" (mailboxesView m) ] ]
+  if !m.mailboxes then .spacer else .sheet "Mailboxes" (some .closeMailboxes) [ .list [ .section "" "" (mailboxesView m), splitsSection m ] ]
 
 def statusText (m : Model) : String :=
-  let count := plural (m.count m.lst) "message" "messages"
+  let count := match m.cutNow with
+    -- what this device holds of it, and that there may be more further back (SPL-05)
+    | some _ => plural m.shown.size "message" "messages" ++ if (m.edge m.lst).isSome then " so far" else ""
+    | none => plural (m.count m.lst) "message" "messages"
   if m.net == .offline then s!"{count} · no connection" else if m.net == .signIn then s!"{count} · sign in again" else count
 
 /-- What comes and goes above the list stands in one column, so that the list is always the same child and keeps its place. -/
@@ -214,6 +229,10 @@ def linesView (m : Model) : H :=
 def neverHeld (m : Model) : Bool := !m.fetching && m.held.rows.isEmpty && m.held.floor.isNone && m.counts.all (·.2 == 0) && m.held.seq == 0
 
 def emptyView (m : Model) : H :=
+  if let some c := m.cutNow then
+    .empty "Nothing here" "tray" (match c with
+      | .people => "Inbox mail from your contacts shows here." | .automated => "Inbox mail that no person wrote shows here: lists, notices and automatic replies."
+      | .invites => "Inbox mail with an invitation shows here.") [] else
   if m.lst == .inbox && neverHeld m then
     .empty "Your vault is empty" "tray" "Mail that arrives from now on shows here. To bring your mail over from the MailVault you have now, run \"mvault import\" on your Mac. Nothing is copied until you do." []
   else .empty "Nothing here" "tray" (if m.lst == .inbox then "The Inbox is done." else "") []
@@ -300,11 +319,11 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
       if out.size > l.window then break
       if let some r := m.held.rows[id]? then
         let k := m.held.marks r
-        if k.state == .live then out := out.push (r, k)
+        if l.draws r k m.now then out := out.push (r, k)
     return out
   let more := shown.size > l.window
   let rows := (shown.extract 0 l.window).toList
-  .screen (if l.junk then "Search Junk" else "Search") (some .findEnd)
+  .screen (if l.junk then "Search Junk" else match m.splitOf l with | some s => s.line | none => "Search") (some .findEnd)
     ([ .col <|
         -- the field takes the keyboard as Search opens, not each time it is back on the screen after a result (QCK-02)
         [ (if l.asked.isEmpty then Html.autofocus else id) (.identified "find" (.input .plain "Search mail" "Words, from:maya, has:attachment" l.typed Msg.findText (some .findNow))),
@@ -313,7 +332,11 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
         some' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))) ++
         [ doneText m,
           if l.asked.isEmpty then quiet (.text "All mail is searched, except Junk. \"a phrase\" · -without · from: to: subject: list: · before:2026-12-24 after:2025 · has:attachment has:invite · is:done is:kept is:toread · in:sent in:junk. Of a long message only the beginning is searched." .footnote)
-          else .identified "looked" (quiet (.text (lookedText m l) .caption)) ] ++ resultsBar m l ] ++ undoBar m ++
+          else .identified "looked" (quiet (.text (lookedText m l) .caption)) ] ++
+        (match m.splitOf l with
+         | some s => [ .row [ sym "checklist.checked" (.identified "split-done-all" (.button "Done all…" .plain (if idle m then some (.findQuery s.query) else none))), .spacer,
+                              sym "pin.slash" (.identified "unpin" (.button "Unpin" .plain (if idle m then some (.unpinSplit s.id) else none))) ] ]
+         | none => some' (m.canPin l) (sym "pin" (.identified "pin" (.button "Pin as split" .plain (if idle m then some .pinSplit else none))))) ++ resultsBar m l ] ++ undoBar m ++
      [ .list [ .section "" "" (rows.map (fun (r, k) => Html.chosen (!root && m.open' == some r.id) (rowView m r k)) ++
         some' more (.identified "show-more" (.button "Show 100 more" .plain (some .lookWindow))) ++
         some' (!l.asked.isEmpty && !l.running && !l.whole) (.identified "look-further" (.button "Look further back" .plain (some .findMore)))) ],
@@ -323,7 +346,7 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
     (largeTitle := false) (depth := if root then 1 else 0)
 
 def listView (m : Model) (root : Bool) : H :=
-  let inbox := m.lst == .inbox
+  let inbox := m.lst == .inbox && m.cutNow.isNone
   let leading : List H := if root && inbox then [ .toolbar [ sym "tray.2" (.identified "mailboxes" (.button "Mailboxes" .plain (some .openMailboxes))) ] (placement := .leading) ] else []
   let arrow (next : Bool) (symbol key id label : String) (ks : List String) : H :=
     .decorated { symbol, key, keys := ks } (.identified id (.button label .plain (if (m.beside next).isSome then some (.move next) else none)))
@@ -333,6 +356,7 @@ def listView (m : Model) (root : Bool) : H :=
       -- not while a reply is written beside the list: Escape there is the text's
       some' (m.open'.isSome && m.picked.isEmpty && m.editing.isNone) (sym "xmark" (Html.key "escape" (.identified "close-message" (.button "Close message" .plain (some .close)))))) (placement := .leading))
   let trailing : List H := [ .toolbar <|
+    some' m.cutNow.isSome (sym "checklist.checked" (.identified "done-all" (.button "Done all…" .plain (if idle m && !m.shown.isEmpty then some .cutAll else none)))) ++
     some' (inbox || (boxOf m).isSome) (sym "checklist.checked" (.identified "done-all" (.button "Done all" .plain (if idle m && m.count m.lst > 0 then some .sweepAsk else none)))) ++
     some' (m.lst == .expiring && !m.shown.isEmpty) (sym "tray.full" (.identified "keep-all" (.button "Keep all" .plain (some (.keep (m.shown.toList.map (·.1.id))))))) ++
     -- all of it, not only what this device holds of it (BULK-05)
@@ -345,7 +369,7 @@ def listView (m : Model) (root : Bool) : H :=
     some' (!wide m && (!m.shown.isEmpty || m.selecting)) (.identified "select" (.button (if m.selecting then "Cancel" else "Select") .plain (some .selectMode))) ++
     some' root (sym "gearshape" (Html.key "cmd+," (.identified "settings" (.button "Settings" .plain (some .settings))))) ]
   Html.key "cmd+shift+n" <|
-  .screen m.lst.title (if root && !inbox then some (.goTo .inbox) else none)
+  .screen ((m.cutNow.map (·.title)).getD m.lst.title) (if root && !inbox then some (.goTo .inbox) else none)
     (leading ++ arrows ++ trailing ++ (if m.picked.isEmpty then undoBar m else pickedBar m) ++ listBody m ++ (if root then [ mailboxesSheet m ] else []) ++
       [ snoozeSheet m, keepSheet m, if m.open'.isNone || wide m then askView m else .spacer, if m.open'.isNone || wide m then findingSheet m else .spacer, commandSheet m ])
     (onRefresh := some .refresh) (depth := if root && !inbox then 1 else 0)
@@ -631,7 +655,7 @@ def view (m : Model) : H :=
       -- a wide window: the lists, the mail, and the message beside it
       .split (if m.open'.isSome || editor.isSome then 2 else 1)
         [ .screen "MailVault" none
-            [ .list [ .section "" "" (mailboxesView m), .section "" "" [ sym "gearshape" (Html.key "cmd+," (.identified "settings" (.button "Settings" .plain (some .settings)))) ] ] ],
+            [ .list [ .section "" "" (mailboxesView m), splitsSection m, .section "" "" [ sym "gearshape" (Html.key "cmd+," (.identified "settings" (.button "Settings" .plain (some .settings)))) ] ] ],
           match m.look with
           | some l => findView m l false
           | none => if m.atDrafts then draftsView m false else listView m false,

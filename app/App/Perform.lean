@@ -191,7 +191,7 @@ def tidied (lines : Array Json) (held : Held) : Array Json := Id.run do
       continue
     let key := if let some id := ((l.getObjVal? "paper").toOption.bind fun r => (r.getObjValAs? String "id").toOption) then some ("paper " ++ id) else if let some id := ((l.getObjVal? "row").toOption.bind fun r => (r.getObjValAs? String "id").toOption) then
         (if held.rows.contains id then some ("row " ++ id) else none)
-      else ["seq", "floor", "counts", "prefs", "senders", "dropped", "rulings", "boxes"].find? fun k => (l.getObjVal? k).toOption.isSome
+      else ["seq", "floor", "counts", "prefs", "senders", "dropped", "rulings", "boxes", "splits", "splitCounts"].find? fun k => (l.getObjVal? k).toOption.isSome
     match key with
     | some k => unless seen.contains k do
         seen := seen.insert k
@@ -214,6 +214,8 @@ structure Kept where
   senders : Senders := {}
   rulings : List Ruling := []
   boxes : List String := []
+  splits : List Split := []
+  splitCounts : List (String × Nat × Nat) := []
   /-- What the vault said of the messages that are held but not opened yet, in the order to open them (LST-21). -/
   later : Array Json := #[]
   /-- What the vault said of every message held, and what is opened of them so far: kept for the next start. -/
@@ -269,6 +271,11 @@ def rulingsOf (ring : Ring) (j : Json) : List Ruling := (j.getArr?.toOption.getD
   let plain ← (← ring.at epoch).key.open "MailVault 3".toUTF8 s!"sender\n{mark}\n{epoch}".toUTF8 (← ofBase64? (← (r.getObjValAs? String "sealed").toOption))
   return { mark, sender := ← String.fromUTF8? plain, block := (r.getObjValAs? String "what").toOption == some "block", caught := (r.getObjValAs? Nat "caught").toOption.getD 0 }
 
+/-- The pinned splits, as the vault has them: sealed, also here on disk (SPL-03). -/
+def splitsOf (ring : Ring) (j : Json) : List Split := (j.getArr?.toOption.getD #[]).toList.filterMap fun s => do
+  let id ← (s.getObjValAs? String "id").toOption
+  return { id, line := ← openSplit ring id (← (s.getObjValAs? Nat "epoch").toOption) (← ofBase64? (← (s.getObjValAs? String "sealed").toOption)) }
+
 /-! ## What was opened, kept for the next start (LST-21)
 
 One file, `rows`: every held message's envelope and findings as they were opened, packed and sealed once with a key
@@ -321,10 +328,12 @@ def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
   -- the senders ruled on and each draft are sealed too, and written again whenever they change: only the last of each
   -- says anything, so only that one is opened. Every line of them was opened once, at every start (LST-21)
   let mut lastRulings : Option Nat := none
+  let mut lastSplits : Option Nat := none
   let mut lastPaper : Std.HashMap String Nat := {}
   for h : i in [0:lines.size] do
     let l := lines[i]
     if (l.getObjVal? "rulings").toOption.isSome then lastRulings := some i
+    else if (l.getObjVal? "splits").toOption.isSome then lastSplits := some i
     else if let some id := ((l.getObjVal? "paper").toOption.bind fun p => (p.getObjValAs? String "id").toOption) then lastPaper := lastPaper.insert id i
   note "journal lines of senders ruled on" 0 (some (lines.foldl (fun n l => if (l.getObjVal? "rulings").toOption.isSome then n + 1 else n) 0))
   note "journal lines of drafts" 0 (some (lines.foldl (fun n l => if (l.getObjVal? "paper").toOption.isSome then n + 1 else n) 0))
@@ -337,6 +346,8 @@ def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
     -- what a device's check once said, kept here before the vault kept one verdict for every device
     else if (l.getObjVal? "labels").toOption.isSome then pure ()
     else if let some r := (l.getObjVal? "rulings").toOption then k := if lastRulings == some i then { k with rulings := rulingsOf ring r } else k
+    else if let some s := (l.getObjVal? "splits").toOption then k := if lastSplits == some i then { k with splits := splitsOf ring s } else k
+    else if let some c := (l.getObjValAs? (List (String × Nat × Nat)) "splitCounts").toOption then k := { k with splitCounts := c }
     else if let some b := (l.getObjValAs? (List String) "boxes").toOption then k := { k with boxes := b }
     else if let some s := (l.getObjVal? "senders").toOption then k := { k with senders := sendersOf s }
     else if let some d := (l.getObjValAs? (List (String × Nat)) "dropped").toOption then k := { k with dropped := d }
@@ -553,6 +564,12 @@ def rulesNow (fx : Fx) (gen : Nat) (s : Server) (me : Session) (counted : Bool :
     | none => break
   fx.post (.rules gen out.toList counted)
 
+/-- The pinned splits, each opened with this device's keys (SPL-01). -/
+def splitsNow (fx : Fx) (gen : Nat) (s : Server) (me : Session) : Ask Unit := do
+  let j ← field (α := Json) (← s.json "GET" "/api/splits" me.credential) "splits"
+  append [Json.mkObj [("splits", j)]]
+  fx.post (.splits gen (splitsOf me.ring j))
+
 /-- How the vault is (HLT-01). Asked when Settings opens, and beside the mail once in ten minutes. -/
 def healthNow (fx : Fx) (gen : Nat) (s : Server) (me : Session) : Ask Unit := do
   let j ← s.json "GET" "/api/health" me.credential
@@ -568,6 +585,7 @@ def facts (fx : Fx) (gen : Nat) (s : Server) (me : Session) : Ask Unit := do
   sortedNow fx gen s me
   discard <| (attempt (listsNow fx gen s me) : IO _)
   discard <| (attempt (rulesNow fx gen s me (counted := false)) : IO _)
+  discard <| (attempt (splitsNow fx gen s me) : IO _)
   let t ← (now : IO _)
   if t > (← lastHealth.get) + 600000 then
     lastHealth.set t
@@ -848,6 +866,7 @@ def boot (fx : Fx) : IO Unit := do
     note "drafts, opened" 0 (some k.papers.length)
     fx.post (.desk k.papers k.dropped k.senders)
     fx.post (.sortedBefore k.rulings k.boxes)
+    fx.post (.splitsBefore k.splits k.splitCounts)
     fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce (some k.held) k.counts k.prefs t zone)
     openLater fx d k
   | .error _ => fx.post (.booted idiom origin name me (← test.get).origin.isSome nonce none [] {} t zone)
@@ -889,6 +908,7 @@ def unlockHere (fx : Fx) (gen : Nat) (origin passphrase was name : String) : Ask
   (note "rows left to open afterwards" 0 (some k.later.size) : IO _)
   fx.post (.desk k.papers k.dropped k.senders)
   fx.post (.sortedBefore k.rulings k.boxes)
+  fx.post (.splitsBefore k.splits k.splitCounts)
   fx.post (.unlocked gen d.id k.held)
   (openLater fx d k : IO _)
   (offerLogin fx : IO _)
@@ -1337,6 +1357,15 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
           refused := refused ++ [if f.code == "shared" then s!"{sender}: a shared provider is never ruled whole." else if f.code == "own" then s!"{sender}: your own addresses are never ruled." else s!"{sender}: {f.advice}"]
       fx.post (if refused.isEmpty then .closed else .said s!"Not every rule was made. {" ".intercalate refused}")
       rulesNow fx gen s me
+  | .pinSplit gen line => vaulted fx gen "splits" fun s me _ => do
+      let some e := me.ring.newest | Vault.fail "damaged" "This device has no key to seal it with."
+      let id ← (newId : IO _)
+      let some sealed ← (sealSplit e.number e.key.publicKey id line : IO _) | Vault.fail "damaged" "It could not be sealed."
+      discard <| s.json "POST" "/api/splits" me.credential (Json.mkObj [("id", Json.str id), ("epoch", toJson e.number), ("sealed", Json.str (toBase64 sealed))])
+      splitsNow fx gen s me
+  | .unpinSplit gen id => vaulted fx gen "splits" fun s me _ => do
+      discard <| s.json "POST" "/api/splits" me.credential (Json.mkObj [("id", Json.str id), ("sealed", .null)])
+      splitsNow fx gen s me
   | .ruled gen mark after => vaulted fx gen "ruled" fun s me _ => do
       let j ← s.json "GET" (s!"/api/ruled/{mark}" ++ (after.map (s!"?after={·}")).getD "") me.credential
       let rows := (← rowsOf fx (← field (α := Array Json) j "items")).filterMap fun r => match r with | .ok r => some r | .error _ => none

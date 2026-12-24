@@ -18,6 +18,7 @@ import { boxes, boxPage, moveSome, setBox } from "./sort/boxes";
 import { caughtBy, knowMany, rule, rulings, RULINGS_PAGE } from "./sort/senders";
 import { judge } from "./sort/verdicts";
 import { keepList, leave as leaveList, lists, opened } from "./sort/lists";
+import { setSplit, splits } from "./sort/splits";
 import { returnRuled, ruledBy, rules, RULED_PAGE, RULES_PAGE, setRule } from "./sort/rules";
 import { health as healthOf } from "./health";
 import { tell } from "./notify/devices";
@@ -254,6 +255,9 @@ export const ROUTES: Route[] = [
       return said(done);
     },
   },
+  // searches pinned beside the Inbox, sealed by the device that pinned them (SPL-01, SPL-03)
+  { method: "GET", path: "/api/splits", who: "owner", run: async (a) => json({ ok: true, splits: await splits(a.db) }) },
+  { method: "POST", path: "/api/splits", who: "owner", run: async (a) => said(await setSplit(a.db, a.body, a.now)) },
   { method: "GET", path: "/api/boxes", who: "read", run: async (a) => json({ ok: true, boxes: await boxes(a.db) }) },
   {
     method: "POST",
