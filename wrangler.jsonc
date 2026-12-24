@@ -30,13 +30,13 @@
     // own. The Worker verifies the assertion itself, so a request that reached it by a route that
     // skipped Access is still refused.
     // ACCESS_AUD: one audience tag per Access application, comma-separated.
-    // ACCESS_SERVICE_CLIENT_IDS: the Access service tokens that may act as machines.
     // An empty value means no one. A missing value must never open anything.
     "ACCESS_TEAM": "your-team",
-    "ACCESS_AUD": "YOUR_ACCESS_AUD",
-    "ACCESS_SERVICE_CLIENT_IDS": ""
-    // ACCESS_ALLOWED_EMAILS, an explicit list with no wildcard, is a secret, so that no address is in this repository.
-    // Without it, no one. MARK_SECRET is another: with a new one, mail that comes again is stored again. A copy is in the
+    "ACCESS_AUD": "YOUR_ACCESS_AUD"
+    // Two are secrets, so that they are not in this repository: ACCESS_ALLOWED_EMAILS, an explicit list with no wildcard,
+    // and ACCESS_SERVICE_CLIENT_IDS, the Access service tokens that may act as machines. Without them, no one. Neither may be
+    // a variable here too: it would take the secret's place.
+    // MARK_SECRET is another: with a new one, mail that comes again is stored again. A copy is in the
     // Keychain of the owner's Mac, as "mailvault-v3 MARK_SECRET". GMAIL_SECRET seals Gmail's credential.
   },
 

@@ -27,7 +27,8 @@ for (const [name, scope] of [["the vault", config], ...Object.entries(config.env
   if (scope === config) {
     if (routes.some((r) => !OWN.includes(r))) problems.push("the vault takes an address that is not its own");
     if ((scope.vars?.ACCESS_AUD ?? "") === "" || scope.workers_dev || scope.preview_urls) problems.push("the vault has an address that Access does not cover");
-    if ("ACCESS_ALLOWED_EMAILS" in (scope.vars ?? {})) problems.push("ACCESS_ALLOWED_EMAILS is a secret of the vault: written here it would take the secret's place");
+    for (const name of ["ACCESS_ALLOWED_EMAILS", "ACCESS_SERVICE_CLIENT_IDS"])
+      if (name in (scope.vars ?? {})) problems.push(`${name} is a secret of the vault: written here it would take the secret's place`);
   } else if (!Array.isArray(scope.routes) || routes.length > 0) problems.push(`${name} takes routes`);
   if ((scope.vars?.ACCESS_ALLOWED_EMAILS ?? "").includes("*")) problems.push(`${name} lists a wildcard in ACCESS_ALLOWED_EMAILS`);
 }
