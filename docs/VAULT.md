@@ -68,6 +68,12 @@ In `lean/`: `Vault` is what every device does (keys, opening mail, the requests)
 
 **Sign-in to a deployed vault is `cloudflared`'s**: `mvault` asks it for the token. Not tried yet against Access itself.
 
+**An assistant can have a service token instead** (CLI-17), since the owner's sign-in runs out about monthly. The owner makes one in Cloudflare Zero Trust for each assistant, adds a Service Auth policy for it to the vault's Access application, puts its Client ID in `ACCESS_SERVICE_CLIENT_IDS` and deploys. Then `mvault --as NAME token` asks for both halves, tries them on `/api/me`, and keeps them in the login Keychain. It passes Access and nothing more: every route still wants the assistant's own credential, and `person` routes refuse a service token. Revoking the assistant does not delete the token at Cloudflare: the owner does that. Not tried yet against Access itself.
+
+**An assistant's tools over MCP** (`mvault --as NAME mcp`, `lean/Mvault/Mcp.lean`, CLI-18) are for a program on the same Mac, which starts it and speaks to it on standard input and output. Each call is one of the commands with the assistant's credential, and asks the vault for its keys again, so a revoked one stops at its next call. The pieces of the search index stay in memory, sealed, up to 256 MB, while it runs; a search answers after 45 seconds with what it has and `incomplete`. For Claude Code, with the vault's address:
+
+    claude mcp add mailvault -- /path/to/mvault --origin https://vault.example.com --as claude mcp
+
 `scripts/mvault-check` runs every command against the real Worker on a vault that is thrown away, at a real terminal where something is shown once, and then searches all that was stored for the passphrase, the kit and the mail's words.
 
 ## The ways in

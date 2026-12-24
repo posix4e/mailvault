@@ -174,7 +174,7 @@ Two facts shape what is worth building:
 | Labels, Move, Star | Would be new sealed tags | To read, boxes, splits |
 | Team features: shared snippets, shared drafts, comments | One person (`docs/SPEC.md:24`) | Nothing |
 | Snippet attachments | Files are sealed per draft (`lean/Vault/Write.lean:63-72`) | Later, by copying |
-| Hosted MCP, assistants sending or scheduling | MCP was dropped (`docs/SPEC.md:674`); CLI-06 | `mvault`, read and draft |
+| Hosted MCP, assistants sending or scheduling | The Worker cannot open mail; CLI-06 | `mvault --as NAME mcp` on the owner's Mac: read, draft and act (CLI-18) |
 | Auto Bcc, CRM | Not one person's mail | Nothing |
 | A Mac as outbox for send later | WORK-03..08 were withdrawn (`docs/SPEC.md:572-583`) | The Worker cron |
 | Server-side undo send | Hands the Worker clear text earlier, on every message | The device's window, 5 to 30 s |
@@ -219,7 +219,7 @@ This section says how much of Superhuman v3 has, and adds the rest to this plan.
 | Several accounts | Shipped, one vault | GML-01 |
 | Autocorrect | From the system | The letter field has it on (LeanNative `LeanNativeShell/Render.lean:620`) |
 | Labels, Move, Star | Left out | To read and boxes cover it |
-| Mail MCP | Left out | `mvault` (CLI-01..06) |
+| Mail MCP | On the owner's Mac | `mvault --as NAME mcp` (CLI-18), without sending |
 | Team features, shared snippets | Left out | One person (`docs/SPEC.md:24`) |
 | Auto Bcc, CRM | Left out | Not one person's mail |
 | Formatted writing, conversation view, read-receipt requests | Left out | See What is left out and `docs/SPEC.md:27,662` |

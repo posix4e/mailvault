@@ -638,6 +638,13 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - **CLI-16** `p2` With `mvault` the owner, or an assistant with the ability, can list and open mail and
   mark it done, snoozed, to read or kept, and take each back. An assistant can take back only a keep that
   it made itself.
+- **CLI-17** `p9` The owner can give an assistant a service token of Cloudflare Access's, so that it goes on
+  when the owner's sign-in has run out. It is typed, never shown, and kept in this Mac's Keychain only once the
+  vault has answered to it; alone it opens nothing. When it stops working the assistant says so and does not use the
+  owner's sign-in instead; revoking the assistant on that Mac removes it there.
+- **CLI-18** `p9` A program on the owner's Mac can have an assistant's abilities as tools, over MCP: listing, searching,
+  opening, drafting (also as an answer) and marking, each as CLI-02 to CLI-06 allow. It never runs as the owner, and no
+  tool sends, or reads or writes a file on that Mac.
 
 ## MIG: moving from v1
 
@@ -689,7 +696,7 @@ one date of a series, boxes for a sender, and always showing images from a sende
 | Assistants asking the phone to send | No assistant was connected. A draft opened and sent by the owner does the same. |
 | The web app | A served page could take the passphrase. Its duties are in the app and `mvault`. |
 | Mail saved to and restored from iCloud | A new device no longer downloads the archive. |
-| Assistants connected over MCP, and sending by them | `mvault` replaces it, and the phone sends. |
+| Assistants reaching the vault itself over MCP, and sending by them | The vault cannot open mail. On the owner's Mac `mvault` can, and gives its tools over MCP there (CLI-18). The phone sends. |
 | Verdicts and notes by assistants stored with mail, and the "Needs you" list they filled | Nothing feeds the list. Health and requests say what needs the owner. |
 | Third-party group inboxes | Not mail of the owner's. |
 | Searching by how mail arrived (`source:`) | Of no use once Gmail is drained. |

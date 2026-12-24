@@ -33,6 +33,9 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
     sending DOMAIN... --preview-off  the same, the owner saying Email preview is off, so only the passphrase is asked
     sending DOMAIN... --off          and no longer
     did ASSISTANT                    what an assistant did, and when
+    --as ASSISTANT token             gives that assistant a service token of Cloudflare Access's, so that it goes on when
+                                     your own sign-in has run out; it is typed, tried and kept in this Mac's Keychain
+    --as ASSISTANT token --off       forgets it here (Cloudflare still knows it: delete it there too)
     expiry [DAYS]                    how long mail is kept when nobody keeps it; a change is for mail still to come
     rules                            the rules for future mail, newest first: whom each is for, what it does, when it was
                                      made and how much it caught
@@ -59,8 +62,15 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
     drafts                           what is written and not sent
     draft --from A --to WHO [--cc WHO] [--subject S] --body FILE
                                      writes a draft, which only the owner can send, in the app (--body -: from standard input)
+    draft --reply ID [--all] --body FILE
+                                     answers that message: whom it goes to, the subject and the quoted text are filled in
+                                     (--all: everybody it went to)
     draft ID ...                     changes that one, the same way; what is not named stays
     undraft ID                       deletes it
+
+  An assistant alone:
+    --as ASSISTANT mcp               its commands as tools for a program on this Mac, such as Claude Code, over MCP on
+                                     standard input and output; none of them sends
 
   selftest                           checks this build's encryption against published vectors
 
@@ -75,9 +85,11 @@ structure Options where
   flags : List String := []
   values : List (String × String) := []
   words : List String := []
+  /-- A draft's text, when it did not come from the file that `--body` names (Mvault/Mcp.lean). -/
+  written : Option String := none
 
 /-- `--name` with a value, or alone. -/
-private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on"]
+private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply"]
 private def alone : List String := ["--own", "--all", "--read", "--act", "--draft", "--sign-in", "--off", "--preview-off", "--done", "--expire30"]
 
 def parse (args : List String) (o : Options := {}) : Except String Options :=
@@ -106,8 +118,8 @@ def tell (s : String) : Ask Unit := IO.eprintln s
 
 /-! ## Reaching the vault -/
 
-/-- HTTPS, except to this Mac itself. -/
-def server (o : Options) : Ask Server := do
+/-- The vault's address, and whether it is on this Mac itself. HTTPS, except to there. -/
+def vaultAt (o : Options) : Ask (String × Bool) := do
   let named ← (IO.getEnv "MAILVAULT_ORIGIN" : IO _)
   let origin := if o.origin.isEmpty then named.getD "" else o.origin
   let origin := (origin.dropEndWhile (· == '/')).toString
@@ -116,8 +128,25 @@ def server (o : Options) : Ask Server := do
   if origin.isEmpty then fail "no-vault" "Name the vault: --origin https://… or $MAILVAULT_ORIGIN."
   unless origin.startsWith "https://" || (here && origin.startsWith "http://") do fail "no-vault" "The vault's address begins with https://."
   if host.any fun c => c == '/' || c == '@' || c == '?' || c == '#' then fail "no-vault" "Give the vault's address alone, with nothing after the name."
-  if here then return { origin, http := Mac.http, access := if o.as'.isSome then #["cf-access-client-id", "local.access"] else #[] }
-  -- The owner's sign-in is Cloudflare's own program's to keep.
+  return (origin, here)
+
+private def tokens (origin : String) : String := "MailVault service token " ++ origin
+
+/-- What shows a service token to Cloudflare Access. -/
+private def showing (id secret : String) : Array String := #["cf-access-client-id", id, "cf-access-client-secret", secret]
+
+/-- The service token this Mac keeps for an assistant, if the owner gave it one. -/
+private def tokenOf (origin name : String) : Ask (Option (Array String)) := do
+  let some kept ← (Mac.keychainGet (tokens origin) name : IO _) | return none
+  let some j := (String.fromUTF8? kept).bind (Json.parse · |>.toOption) | fail "bad-token" s!"The service token cannot be read. Give it again: `mvault --as {name} token`."
+  return some (showing (← field j "id") (← field j "secret"))
+
+def server (o : Options) : Ask Server := do
+  let (origin, here) ← vaultAt o
+  if let some name := o.as' then
+    if let some access ← tokenOf origin name then return { origin, http := Mac.http, access }
+  if here then return { origin, http := Mac.http, access := if o.as'.isSome then showing "local.access" "local.secret" else #[] }
+  -- The owner's sign-in is Cloudflare's own program's to keep. An assistant with no service token goes in by it too.
   let out ← orElse (IO.Process.output { cmd := "cloudflared", args := #["access", "token", "-app=" ++ origin] })
     (fail "sign-in" "Install `cloudflared`, then run `cloudflared access login` with the vault's address.")
   let token := out.stdout.trimAscii.toString
@@ -141,13 +170,42 @@ def opener (s : Server) (o : Options) : Ask Opener := do
       | some w => return w
       | none => fail "unavailable" "The passphrase could not be worked into a key."
 
+/-- What this Mac keeps for an assistant: its credential, and its key. -/
+def keptFor (s : Server) (name : String) : Ask Json := do
+  let some kept ← (Mac.keychainGet (service s) name : IO _) | fail "no-assistant" s!"This Mac has no assistant \"{name}\" for this vault. The owner makes one with `mvault assistant`."
+  let some j := (String.fromUTF8? kept).bind (Json.parse · |>.toOption) | fail "no-assistant" "Its credential cannot be read. Make it again."
+  return j
+
+def credentialOf (s : Server) (o : Options) : Ask ByteArray := do bytesField (← keptFor s (o.as'.getD "")) "secret"
+
+/-- One half of a service token as Cloudflare shows it, with or without the name of its header. It goes into a header, so
+nothing is taken but visible ASCII. -/
+def tokenPart (typed : String) : Option String :=
+  let part := ((typed.splitOn ":").getLastD "").trimAscii.toString
+  if part.isEmpty || part.length > 256 || part.any (fun c => c.toNat ≤ 32 || c.toNat ≥ 127) then none else some part
+
+/-- A service token for an assistant (CLI-17). It is kept only once the vault has answered to it. It opens no mail, and
+the vault does not take it for the owner. -/
+def token (o : Options) : Ask Json := do
+  let some name := o.as' | fail "bad-request" "Say whose: `mvault --as NAME token`."
+  let (origin, _) ← vaultAt o
+  if o.flags.contains "--off" then
+    Mac.keychainDelete (tokens origin) name
+    return Json.mkObj [("ok", true), ("assistant", name), ("token", false)]
+  let credential ← bytesField (← keptFor { origin, http := Mac.http, access := #[] } name) "secret"
+  let some id := tokenPart (← ask o "Service token's Client ID: ") | fail "bad-token" "That is not a Client ID. Copy it as Cloudflare shows it."
+  let some secret := tokenPart (← ask o "Its Client Secret: ") | fail "bad-token" "That is not a Client Secret. Copy it as Cloudflare shows it."
+  let s : Server := { origin, http := Mac.http, access := showing id secret }
+  let _ ← s.json "GET" "/api/me" credential
+  Mac.keychainPut (tokens origin) name (Json.mkObj [("id", id), ("secret", secret)]).compress.toUTF8
+  return Json.mkObj [("ok", true), ("assistant", name), ("token", true)]
+
 /-- The owner, who gives the passphrase now (CLI-13); or the assistant that `--as` names. -/
 def session (s : Server) (o : Options) : Ask Session := do
   match o.as' with
   | none => unlock s (← opener s o)
   | some name =>
-    let some kept ← (Mac.keychainGet (service s) name : IO _) | fail "no-assistant" s!"This Mac has no assistant \"{name}\" for this vault. The owner makes one with `mvault assistant`."
-    let some j := (String.fromUTF8? kept).bind (Json.parse · |>.toOption) | fail "no-assistant" "Its credential cannot be read. Make it again."
+    let j ← keptFor s name
     let credential ← bytesField j "secret"
     let me ← s.json "GET" "/api/me" credential
     unless (← field (α := List String) me "abilities").contains "read" do return { credential, ring := [] }
@@ -254,6 +312,7 @@ def shutOut (s : Server) (o : Options) (ids : List String) : Ask Json := do
       let kept ← (Mac.keychainGet (service s) h.name : IO _)
       if ((kept.bind String.fromUTF8?).bind (Json.parse · |>.toOption)).any fun j => (j.getObjValAs? String "id").toOption == some h.id then
         Mac.keychainDelete (service s) h.name
+        Mac.keychainDelete (tokens s.origin) h.name
   tell "Shut out. It can do nothing at the vault, and opens no mail that arrives from now on.
 A lost device may still show the mail it already had: this cannot take that back."
   return Json.mkObj [("ok", true), ("revoked", toJson ids)]
@@ -318,21 +377,23 @@ private def zone : IO Int := do
   return if z.startsWith "-" then -ms else ms
 
 /-- The same search as the app's (SRCH-10). -/
-def find (s : Server) (o : Options) (said : List String) : Ask Json := do
+def findLine (s : Server) (o : Options) (line : String) (shelf : Shelf := {}) (told : Progress → IO Bool := fun _ => pure true) : Ask Json := do
   let n := ((o.values.lookup "-n").bind (·.toNat?)).getD 20
-  -- the shell has taken the quotes away from what stood in them
-  let line := " ".intercalate (said.map fun w => if w.contains ' ' && !w.contains '"' then
-    (match w.splitOn ":" with | [f, v] => if f.contains ' ' then s!"\"{w}\"" else s!"{f}:\"{v}\"" | _ => s!"\"{w}\"") else w)
   let q := Vault.parse (← (zone : IO _)) line
   if q.isEmpty then fail "bad-request" "Say what to look for."
   let me ← session s o
-  let p ← Vault.search s me q (← (nowMs : IO _)) n
+  let p ← Vault.search s me q (← (nowMs : IO _)) n shelf told
   let items ← (p.items.extract 0 n).mapM fun i => do
     let id ← field (α := String) i "id"
     return itemJson { id, json := i, envelope := openEnvelope me.ring id (← field i "epoch") (← bytesField i "envelope") }
   -- it says how far it looked, and never that there is nothing while there is more to look through (SRCH-06)
   return Json.mkObj ([("ok", Json.bool true), ("messages", Json.arr items), ("incomplete", Json.bool (!p.whole || p.items.size > n)), ("looked", toJson p.looked), ("of", toJson p.total)] ++
     (p.oldest.map fun t => ("lookedBackTo", toJson t)).toList)
+
+def find (s : Server) (o : Options) (said : List String) : Ask Json :=
+  -- the shell has taken the quotes away from what stood in them
+  findLine s o <| " ".intercalate (said.map fun w => if w.contains ' ' && !w.contains '"' then
+    (match w.splitOn ":" with | [f, v] => if f.contains ' ' then s!"\"{w}\"" else s!"{f}:\"{v}\"" | _ => s!"\"{w}\"") else w)
 
 private def TEXT_LIMIT : Nat := 100000
 

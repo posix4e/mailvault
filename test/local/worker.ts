@@ -28,6 +28,8 @@ const mailer = {
     return { messageId: `<${crypto.randomUUID()}@local.example>` };
   },
 };
+/** The secret Access takes with a service token now: `/local/token` ends it, as Cloudflare does when a token runs out. */
+let tokenSecret = "local.secret";
 const challenges = new Map<string, string>();
 const asGoogle = async (url: string, init: RequestInit): Promise<Response> => {
   const f = new URLSearchParams(typeof init.body === "string" ? init.body : "");
@@ -58,6 +60,10 @@ export default {
       const raw = new Uint8Array(await request.arrayBuffer());
       const at = Number(url.searchParams.get("at") ?? Date.now());
       return Response.json(await ingest(env as Stores, { raw, address: url.searchParams.get("to") ?? "owner@example.com", folder: "in", at }));
+    }
+    if (url.pathname === "/local/token") {
+      tokenSecret = url.searchParams.get("secret")!;
+      return Response.json({ ok: true });
     }
     if (url.pathname === "/local/notices") {
       // What Apple would be asked to deliver now, and to whom: `xcrun simctl push` delivers it to a simulator.
@@ -104,6 +110,8 @@ export default {
     }
     const headers = new Headers(request.headers);
     const machine = headers.get("cf-access-client-id");
+    // As Access does with a service token whose secret is wrong: a page, and the vault is never asked.
+    if (machine && headers.get("cf-access-client-secret") !== tokenSecret) return new Response("<!DOCTYPE html><title>Forbidden</title>", { status: 403, headers: { "content-type": "text/html" } });
     headers.set("Cf-Access-Jwt-Assertion", await assertion(machine ? { common_name: machine, type: "app" } : { email: "owner@example.com", type: "app" }));
     const local = { ...env, GOOGLE: asGoogle, EMAIL: mailer, ACCESS_TEAM: "local", ACCESS_AUD: "local", ACCESS_ALLOWED_EMAILS: "owner@example.com", ACCESS_SERVICE_CLIENT_IDS: "local.access" };
     return worker.fetch!(new Request(request, { headers }) as never, local, ctx);
