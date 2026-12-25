@@ -96,7 +96,8 @@ def aboutView (m : Model) (r : Row) (k : Marks) (e : Env) (l : Letter) : List H 
   [ .disclosure "Sender and address" m.more (fun _ => .moreAbout) <|
       (if ruled.isEmpty && !own && Vault.isAddress from' then
         [ .identified "know" (.button s!"Add {from'} to contacts" .plain (some (.know from'))),
-          .identified "block" (.button s!"Block {from'}" .plain (some (.blockAsk from'))), .identified "block-domain" (.button s!"Block everybody at {domain}" .plain (some (.blockAsk ("@" ++ domain)))) ]
+          .identified "block" (.button s!"Block {from'}" .plain (some (.blockAsk from'))),
+          .identified "block-all" (.button "Block, and move its mail to Junk…" .plain (some (.findBlock from'))), .identified "block-domain" (.button s!"Block everybody at {domain}" .plain (some (.blockAsk ("@" ++ domain)))) ]
        else ruled.map fun x => .row [ .text (if x.block then s!"{x.sender} is blocked" else s!"{x.sender} is a contact") .footnote, .spacer,
           .identified "unrule" (.button (if x.block then "Unblock" else "Remove") .plain (if idle m then some (.unrule x.mark x.sender) else none)) ]) ++
       (boxable.map fun a => .identified s!"box-{a}" (.button s!"Set {a} aside in a box" .plain (some (.boxAsk a true)))) ]

@@ -5,6 +5,7 @@ import Desk
 import BulkTest
 import QuickTest
 import SplitTest
+import WinsTest
 
 /-! # The app's core, on the Mac with no simulator: `lake exe apptest` -/
 
@@ -524,7 +525,7 @@ def sortTests : StateT S IO Unit := do
   let im := { opened [ir] 1 with senders := DeskTest.me, open' := some (hexId 9), letter := some { (default : Letter) with id := hexId 9, meeting := some mt } }
   let (ans, ac) := play im [.meet .yes]
   check "Yes is a message to the organizer from the invited address, which can be taken back and then goes once [CAL-04]" (match ans.papers with
-    | [p] => p.draft.to == "nadia@arch.example" && p.draft.sender.address == "a@mine.example" && p.draft.subject == "Accepted: Site walk" && (p.draft.calendar.getD "").contains "PARTSTAT=ACCEPTED" && p.draft.inReplyTo == "<inv@arch.example>" && ans.leaving.isSome && ac.any (fun c => c matches .leave _)
+    | [p] => p.draft.to == "nadia@arch.example" && p.draft.sender.address == "a@mine.example" && p.draft.subject == "Accepted: Site walk" && (p.draft.calendar.getD "").contains "PARTSTAT=ACCEPTED" && p.draft.inReplyTo == "<inv@arch.example>" && ans.leaving.isSome && ac.any (fun c => c matches .leave _ 8)
     | _ => false)
   check "it says that the answer is on its way, and No takes its place" (((view ans).toWire.toJson.compress).contains "Your answer, Yes, is on its way." && (play ans [.meet .no]).1.papers.length == 1)
   let sentRow : Row := { row 10 (T0 + 5) true with env := ir.env.map fun e => { e with subject := "Declined: Site walk", inReplyTo := "<inv@arch.example>" } }
@@ -768,6 +769,7 @@ def main : IO UInt32 := do
   let ((), more) ← BulkTest.all.run 0
   let ((), quick) ← QuickTest.all.run 0
   let ((), splits) ← SplitTest.all.run 0
-  let bad := s.bad + more + quick + splits
+  let ((), wins) ← WinsTest.all.run 0
+  let bad := s.bad + more + quick + splits + wins
   IO.println (if bad == 0 then "apptest: all hold" else s!"apptest: {bad} FAILED")
   return if bad == 0 then 0 else 1

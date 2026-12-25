@@ -116,6 +116,29 @@ def writing (start : IO System) : Journey :=
       reads "Discard this draft?"
       click (Find.alert "Discard")
       reads "No drafts"
+
+    step "With 'Send and mark done' on and 'Undo send for' at '10 seconds', a reply sent marks 'Dinner Saturday?' done, with 'Undo' [SEND-19]" do
+      back
+      click "Settings"
+      findDown (.toggle "Send and mark done") "Send and mark done"
+      chooseFrom "10 seconds" "Undo send for"
+      pause 2
+      turnOn "Send and mark done"
+      pause 2
+      checkpoint "09-send-done" "'Undo send for' says '10 seconds', above 'Send and mark done'"
+      back
+      openMessage "Dinner Saturday?"
+      click "Reply"
+      titled "Reply"
+      enter "See you there." into "Write here"
+      click "Send"
+      reads "Sending: Re: Dinner Saturday?"
+      left mail 2 ["ben@okafor.example", "See you there."]
+      reads "Done: Dinner Saturday?" 60
+      -- the words are at the head of the list, which stays scrolled to where the message was opened; 'Undo' is at the foot
+      -- of the screen. A moment for the message to slide away
+      pause 1
+      checkpoint "10-marked-done" "Back in the list, with 'Undo' at the foot of the screen"
 where
   left' (s : System) (n : Nat) : UI Unit := do
     let all := ((Lean.Json.parse (← s.outbox)).toOption.bind (·.getArr?.toOption)).getD #[]

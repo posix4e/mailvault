@@ -3,7 +3,7 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-174 of 206 entries are cited.
+176 of 208 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
@@ -14,7 +14,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | 6 | 5 | 0 | no |
 | 7 | 1 | 0 | no |
 | 8 | 3 | 0 | no |
-| 9 | 33 | 33 | no |
+| 9 | 35 | 35 | no |
 
 ## SEAL
 
@@ -135,12 +135,13 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | SEND-07 | 5 | `test/workers/send.test.ts` |
 | SEND-08 | 4 | `app/Journeys/Writing.lean` |
 | SEND-09 | 4 | none |
-| SEND-10 | 4 | `app/Journeys/Writing.lean` |
+| SEND-10 | 4 | `app-tests/WinsTest.lean`, `app/Journeys/Writing.lean`, `test/workers/keys.test.ts` |
 | SEND-11 | 4 | `app/Journeys/Writing.lean`, `test/workers/send.test.ts` |
 | SEND-12 | 4 | `app/Journeys/Writing.lean`, `test/workers/send.test.ts` |
 | SEND-13 | 4 | `app/Journeys/Writing.lean` |
 | SEND-14 | 4 | `app/Journeys/Writing.lean` |
 | SEND-15 | 4 | `app/Journeys/Writing.lean` |
+| SEND-19 | 9 | `app-tests/WinsTest.lean`, `app/Journeys/Writing.lean`, `test/workers/keys.test.ts` |
 
 ## CAL
 
@@ -169,7 +170,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | JUNK-03 | 5 | `app-tests/Core.lean` |
 | JUNK-04 | 5 | `app-tests/Core.lean`, `app/Journeys/Sorting.lean` |
 | JUNK-05 | 5 | `app-tests/Core.lean` |
-| JUNK-06 | 5 | `app/Journeys/Sorting.lean` |
+| JUNK-06 | 5 | `app-tests/WinsTest.lean`, `app/Journeys/Sorting.lean` |
 | JUNK-07 | 5 | `test/workers/sort.test.ts` |
 | JUNK-08 | 5 | `app-tests/Core.lean`, `test/workers/sort.test.ts` |
 | JUNK-09 | 5 | `app/Journeys/Sorting.lean`, `lean/JunkTest.lean` |
@@ -302,14 +303,15 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 |---|---|---|
 | BULK-01 | 9 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
 | BULK-02 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
-| BULK-03 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
-| BULK-04 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
+| BULK-03 | 9 | `app-tests/BulkTest.lean`, `app-tests/WinsTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
+| BULK-04 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean`, `app-tests/WinsTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
 | BULK-05 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean` |
 | BULK-06 | 9 | `app-tests/BulkTest.lean` |
 | BULK-07 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
 | BULK-08 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean` |
 | BULK-09 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean` |
 | BULK-12 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
+| BULK-13 | 9 | `app-tests/WinsTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
 | BULK-10 | 9 | `app-tests/BulkTest.lean`, `app-tests/Core.lean` |
 | BULK-11 | 9 | `app-tests/BulkTest.lean`, `test/workers/gmail-mirror.test.ts` |
 

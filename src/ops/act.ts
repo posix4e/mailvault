@@ -5,7 +5,7 @@ import { queueArchive, queueJunk } from "../gmail/mirror";
 import { DAY } from "../store/ingest";
 import { days } from "../store/prefs";
 
-/** What a bulk Done or Expire leaves alone, checked when it runs, so a Keep made since the device looked still holds
+/** What a bulk Done, Expire or Junk leaves alone, checked when it runs, so a Keep made since the device looked still holds
     (BULK-03). */
 export const SPARES = ["kept", "toread", "snoozed", "boxed"] as const;
 export type Spare = (typeof SPARES)[number];
@@ -16,7 +16,7 @@ export type Act =
   | { act: "done" | "expire"; ids: string[]; spare?: Spare[] }
   | { act: "snooze"; ids: string[]; until: number }
   /** To Junk, as what the owner says it is; and "Not junk", which also keeps it from being labelled again (JUNK-04). */
-  | { act: "junk"; ids: string[]; as: "spam" | "phishing" | "judged"; phishing?: string[] }
+  | { act: "junk"; ids: string[]; as: "spam" | "phishing" | "judged"; phishing?: string[]; spare?: Spare[] }
   | { act: "notjunk"; ids: string[] }
   /** `until` null: for ever. `made`: when the person did it, if the device was offline then. */
   | { act: "keep"; ids: string[]; until: number | null; made?: number }
@@ -46,6 +46,13 @@ export const GRACE = 7 * DAY;
 const isId = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{32}$/.test(s);
 const isTime = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
 
+/** What is to be left alone, in one order, so the same request is the same op whatever order it named them in. Null: not that. */
+function readSpare(spare: unknown): { spare?: Spare[] } | null {
+  if (spare === undefined) return {};
+  if (!Array.isArray(spare) || !spare.every((s) => SPARES.includes(s as Spare))) return null;
+  return { spare: SPARES.filter((s) => (spare as unknown[]).includes(s)) };
+}
+
 /** Checks a request that came from outside. Null: not one. */
 export function readAct(value: unknown, now: number): Act | null {
   if (value === null || typeof value !== "object") return null;
@@ -61,10 +68,8 @@ export function readAct(value: unknown, now: number): Act | null {
   switch (v.act) {
     case "done":
     case "expire": {
-      if (v.spare === undefined) return { act: v.act, ids };
-      if (!Array.isArray(v.spare) || !v.spare.every((s) => SPARES.includes(s as Spare))) return null;
-      // In one order, so the same request is the same op whatever order it named them in.
-      return { act: v.act, ids, spare: SPARES.filter((s) => (v.spare as unknown[]).includes(s)) };
+      const spare = readSpare(v.spare);
+      return spare === null ? null : { act: v.act, ids, ...spare };
     }
     case "undone":
     case "unsnooze":
@@ -74,12 +79,14 @@ export function readAct(value: unknown, now: number): Act | null {
     case "restore":
     case "notjunk":
       return { act: v.act, ids };
-    case "junk":
+    case "junk": {
       // "judged": a device's judge moved confident spam, which "Not junk" had not kept out (JUNK-01)
       if (v.as !== "spam" && v.as !== "phishing" && v.as !== "judged") return null;
       // "Move 3 to Junk" is one act, so that one Undo takes it back, and some of the three may be phishing (JUNK-05)
       if (v.phishing !== undefined && !(Array.isArray(v.phishing) && v.phishing.every((i) => ids.includes(i as string)))) return null;
-      return { act: "junk", ids, as: v.as, ...(v.phishing === undefined ? {} : { phishing: v.phishing as string[] }) };
+      const spare = readSpare(v.spare);
+      return spare === null ? null : { act: "junk", ids, as: v.as, ...(v.phishing === undefined ? {} : { phishing: v.phishing as string[] }), ...spare };
+    }
     case "snooze":
       return isTime(v.until) && v.until <= now + SNOOZE_YEARS * 366 * DAY ? { act: "snooze", ids, until: v.until } : null;
     case "keep": {
@@ -130,7 +137,7 @@ function change(a: OnIds, actor: Actor, now: number, usual: number): Change {
     case "unsnooze":
       return { where: `${live} AND snooze_until IS NOT NULL`, set: "snooze_until = NULL", bind: [] };
     case "junk":
-      return { where: `${live} AND (folder = 'in' OR returned = 1) AND junk IS NULL${a.as === "judged" ? " AND cleared = 0 AND done_at IS NULL" : ""}`, set: "junk = CASE WHEN id IN (SELECT value FROM json_each(?4)) THEN 'phishing' ELSE ?3 END, cleared = 0", bind: [a.as, JSON.stringify(a.phishing ?? [])] };
+      return { where: `${live} AND (folder = 'in' OR returned = 1) AND junk IS NULL${a.as === "judged" ? " AND cleared = 0 AND done_at IS NULL" : ""}${sparing(a.spare)}`, set: "junk = CASE WHEN id IN (SELECT value FROM json_each(?4)) THEN 'phishing' ELSE ?3 END, cleared = 0", bind: [a.as, JSON.stringify(a.phishing ?? [])] };
     case "notjunk":
       return { where: `${live} AND (junk IS NOT NULL OR cleared = 0) AND folder = 'in'`, set: "junk = NULL, cleared = 1", bind: [] };
     case "toread":

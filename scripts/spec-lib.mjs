@@ -11,7 +11,7 @@ export const AREAS = [
   "UNS", "GML", "RTE", "SET", "HLT", "NTF", "OFF", "WORK", "CLI", "MIG",
   "BULK", "RULE", "QCK", "SPL",
 ];
-export const MAX_LINES = 720;
+export const MAX_LINES = 760;
 export const MAX_SENTENCES = 3;
 
 const ID = /[A-Z]{2,5}-\d{2,}/;

@@ -36,7 +36,7 @@ def Model.openRow (m : Model) : Option (Row × Env) := do
   let r ← m.held.rows[← m.open']?
   return (r, ← r.env)
 
-/-- The answer to an invitation goes as a message does: for 8 seconds it can be taken back, and then once (CAL-04). -/
+/-- The answer to an invitation goes as a message does: for as many seconds it can be taken back, and then once (CAL-04). -/
 def meet (m : Model) (a : Invite.Answer) : Step :=
   match m.openRow, m.letter.bind (·.meeting) with
   | some (r, e), some mt =>
@@ -49,7 +49,7 @@ def meet (m : Model) (a : Invite.Answer) : Step :=
       let m := { m with papers := m.papers.filter fun p => !old.any (·.id == p.id), dropped := m.dropped ++ old.filterMap fun (p : Paper) => if p.version == 0 then none else some (p.id, p.version) }
       let p : Paper := { id := m.fresh, draft := d, changed := m.now, edits := 1, fate := .leaving (m.fresh 1) false }
       let m := { m with next := m.next + 2, error := "", undoable := none }
-      tidy (m.setPaper p, (if old.isEmpty then [] else [.toss old, .keepDropped m.dropped]) ++ [.keep [p], .leave (m.nonce ++ hex16 (m.next - 1))])
+      tidy (m.setPaper p, (if old.isEmpty then [] else [.toss old, .keepDropped m.dropped]) ++ [.keep [p], .leave (m.nonce ++ hex16 (m.next - 1)) m.undoSeconds])
   | _, _ => (m, [])
 
 /-- Spam reported from an open message whose proven list offers one tap: the list is left too (UNS-06). Never phishing,

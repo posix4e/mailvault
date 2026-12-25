@@ -366,6 +366,21 @@ describe("who may do what", () => {
     expect(await v.phone.ask("POST", "/api/prefs", { swipeLeft: "bulk" })).toMatchObject({ swipeLeft: "bulk" });
   });
 
+  it("the time to take a sent message back is 5 to 30 seconds and 8 at first, and Send and mark done is off until turned on, the same on every device [SEND-10, SEND-19]", async () => {
+    v = await setUpVault();
+    const pad = (await enrol("passphrase", v.words, "Pad")).device;
+    expect(await pad.ask("GET", "/api/prefs")).toMatchObject({ undoSeconds: 8, sendDone: false });
+    for (const n of [5, 30, 10]) {
+      expect(await v.phone.ask("POST", "/api/prefs", { undoSeconds: n })).toMatchObject({ undoSeconds: n });
+      expect(await pad.ask("GET", "/api/prefs")).toMatchObject({ undoSeconds: n });
+    }
+    expect(await v.phone.ask("POST", "/api/prefs", { sendDone: true })).toMatchObject({ undoSeconds: 10, sendDone: true });
+    for (const bad of [{ undoSeconds: 0 }, { undoSeconds: 4 }, { undoSeconds: 31 }, { undoSeconds: 7.5 }, { undoSeconds: "10" }, { undoSeconds: null }, { sendDone: "yes" }]) {
+      expect((await v.phone.ask("POST", "/api/prefs", bad)).status).toBe(400);
+    }
+    expect(await pad.ask("GET", "/api/prefs")).toMatchObject({ undoSeconds: 10, sendDone: true });
+  });
+
   it("gives a part of a message's object, and nothing of one that is gone", async () => {
     v = await setUpVault();
     const { id } = await arrive({});

@@ -29,7 +29,7 @@ One app for iPhone, iPad and Mac, in Lean on LeanNative. The spec says what it m
 
 **A draft** (`Paper`) knows the vault's version it was made from and whether it changed here since. It goes to disk, sealed, a second after the last letter, and to the vault then too. The vault's list is merged with what is here (`merge`): what changed in both places becomes two drafts. One request about drafts at a time, the list first, so a refused change is never sent the same again.
 
-**Send** puts the draft on its way (`leaving`) and closes the editor. For eight seconds Undo brings it back; then, or when the app is left, it is asked of the vault, and only the vault's answer decides from there (`asked`). With no connection it waits in Drafts and says so.
+**Send** puts the draft on its way (`leaving`) and closes the editor. For the seconds chosen in Settings (`undoSeconds`, 5 to 30, 8 at first) Undo brings it back; then, or when the app is left, it is asked of the vault, and only the vault's answer decides from there (`asked`). With no connection it waits in Drafts and says so.
 
 **No field of the editor moves while somebody types**: what comes and goes, like the people offered, is in a column that is always there. A field that moves loses the keyboard.
 
@@ -109,6 +109,7 @@ Search's `from:` and `to:` use the same kind of needle: a line is read only if i
 | `Msg.findGo action`, `Msg.findClose` | A button (Expire asks first, then `Msg.bulkSure`); closing the sheet |
 | `Msg.groupInbox`, `Model.grouped`, `Msg.groupDone address`, `Msg.groupLeave address` | The Inbox by sender, Done all of one, Unsubscribe from one |
 | `Msg.bySenderMode all`, `Msg.regroup`, `Model.allSenders`, `Model.allGrouping`, `Host.groupingAll`, `Host.allSenders` | By sender's Inbox or All mail choice, grouping again when pulled down, all mail by sender and how far it came (BULK-12) |
+| `Msg.findBlock address`, `Finding.blocks`, `.blocking`, `.blockLabel`, `.blockWords` | Everything from a sender, opened to block it; whom the sheet may block, or why not; what that moves to Junk. `findGo .block` sends the ruling and one `Bulk` of `junk`, whose Undo leaves the ruling (BULK-13) |
 | `Msg.boxAll address` | Everything in this box, counted at the vault (ACT-07) |
 | `Msg.findResults`, `Msg.lookAll`, `Msg.lookWindow`, `Look.bar` | A search's results on the sheet, looking through all mail first, 100 more rows (BULK-08) |
 

@@ -22,7 +22,7 @@ def nadiaAgain : String :=
 
 def finding (start : IO System) : Journey :=
   journey "Searching"
-    "Alex looks for the catalogue's proofs, narrows a search by who wrote, is told how far it looked, finds nothing, opens what was found, marks all of a search done at once, clears out everything from a shop, sees the Inbox and all mail by sender, and has a sender's new mail marked done as it comes."
+    "Alex looks for the catalogue's proofs, narrows a search by who wrote, is told how far it looked, finds nothing, opens what was found, marks all of a search done at once, clears out everything from a shop, sees the Inbox and all mail by sender, and has a sender's new mail marked done as it comes, and blocks a shop."
     (slug := "finding")
   where
     let mail ← start
@@ -188,6 +188,27 @@ def finding (start : IO System) : Journey :=
       click (Find.alert "Remove")
       gone "A rule: new mail from nadia@ferreira-arch.example is marked done as it comes." 60
       back
+
+    step "'Block, and move its mail to Junk…' on a message from 'news@shop.example' finds '2 found from 1 address', 'Block and move 2 to Junk' does both, and 'Undo all' brings the mail back [BULK-13]" do
+      click "Search mail"
+      searchFor "from:news@shop.example"
+      openMessage "Store hours over the holidays"
+      findDown (.button "Sender and address") "Sender and address"
+      click "Sender and address"
+      findDown (.button "Block, and move its mail to Junk…") "Block, and move its mail to Junk…"
+      click "Block, and move its mail to Junk…"
+      reads "2 found from 1 address" 60
+      offers "Block and move 2 to Junk" 30
+      checkpoint "13-block" "'2 found from 1 address' offers 'Block and move 2 to Junk'"
+      click "Block and move 2 to Junk"
+      readsFrom "2 moved to Junk from news@shop.example" 60
+      back
+      goTo "Junk"
+      reads "Spring catalogue is here" 60
+      reads "Store hours over the holidays"
+      checkpoint "14-in-junk" "'Junk' lists 'Spring catalogue is here' and 'Store hours over the holidays'"
+      click "Undo all"
+      gone "Spring catalogue is here" 30
 
 /-- A split at the foot of the Mailboxes sheet, which is open; the sheet closes by itself. -/
 def pickSplit (words : String) : UI Unit := do

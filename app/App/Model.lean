@@ -97,6 +97,10 @@ structure Prefs where
   afterLeave : String := "done"
   /-- With Archive in Gmail on, what the owner expires goes to Gmail's Trash, and Undo or Restore takes it out (GML-16). -/
   gmailTrash : Bool := false
+  /-- How many seconds a sent message can be taken back (SEND-10). -/
+  undoSeconds : Nat := 8
+  /-- What a reply or a forward answers is marked done once it was sent (SEND-19). -/
+  sendDone : Bool := false
   deriving BEq, Repr, Inhabited, FromJson
 
 /-- A connected Gmail account, as the vault says it is. -/
@@ -285,6 +289,10 @@ structure Finding where
   /-- What Done and Expire would change, worked out when what was found or ticked changed, never for a drawing. -/
   marking : Vault.Bulk.Selection := { ids := [] }
   expiring : Vault.Bulk.Selection := { ids := [] }
+  /-- What "Block and move N to Junk" would move (BULK-13). -/
+  blocking : Vault.Bulk.Selection := { ids := [] }
+  /-- It was opened to block its sender: that button stands with the first ones. -/
+  toBlock : Bool := false
   /-- The newest three subjects, and the way off each sender's newest message, once those were looked at. -/
   subjects : List String := []
   offers : List Leaving := []
@@ -590,7 +598,7 @@ inductive Host where
   /-- What is on this device of drafts; what can send; the vault's list of drafts, or that it changed. -/
   | desk (papers : List Paper) (dropped : List (String × Nat)) (senders : Senders)
   | senders (gen : Nat) (s : Senders) | drafts (gen : Nat) (ds : List Theirs) | stale (gen : Nat)
-  /-- Nothing was typed for a second since this many changes; eight seconds passed since it was sent. -/
+  /-- Nothing was typed for a second since this many changes; the seconds it can be taken back passed. -/
   | settled (id : String) (edits : Nat) | due (sending : String)
   | posted (gen : Nat) (id : String) (edits version : Nat) | dropped (gen : Nat) (id : String)
   | sent (gen : Nat) (id sending state code : String)
@@ -694,6 +702,10 @@ inductive Msg where
   | writeAgain (goes : String)
   /-- Settings: what unsubscribing also does (UNS-08), by its place; Gmail's Trash for what is expired (GML-16). -/
   | afterLeave (i : Nat) | gmailTrash (on : Bool)
+  /-- How long a sent message can be taken back, by its place among `undoTimes`; "Send and mark done" (SEND-10, SEND-19). -/
+  | undoFor (i : Nat) | sendDone (on : Bool)
+  /-- Everything from this address on the sheet, to block it and move that to Junk (BULK-13). -/
+  | findBlock (address : String)
   /-- Unsubscribed, and asked what about the mail already here: expire it, or mark it done (UNS-08). -/
   | leaveThen (expire : Bool)
   /-- Rules for future mail: the page; what one caught, and more of it; Return, Remove, each asked first; made from a
@@ -755,7 +767,7 @@ inductive Cmd where
   | lock | signOut (me : String) (online : Bool) | erase
   /-- A draft as it is now, to disk; and off it. -/
   | keep (ps : List Paper) | toss (ps : List Paper) | keepSenders (s : Senders) | keepDropped (ds : List (String × Nat))
-  | settle (id : String) (edits : Nat) | leave (sending : String)
+  | settle (id : String) (edits : Nat) | leave (sending : String) (seconds : Nat)
   | search (gen token : Nat) (line : String) (zone : Int) (now want : Nat)
   | drafts (gen : Nat) | post (gen : Nat) (p : Paper) | drop (gen : Nat) (id : String) (version : Nat)
   | deliver (gen : Nat) (p : Paper) (sending : String) | say (gen : Nat) (id sending : String) (sent : Bool)
@@ -877,6 +889,10 @@ def sync (why : String) (m : Model) : Step :=
   if m.phase != .opened || m.syncing || m.fetching then (m, []) else
   ({ m with syncing := true }, [.sync m.gen why m.held.seq m.now])
 
+/-- How long a sent message waits: 5 to 30 seconds whatever was said, since what cannot be taken back is never sent at once
+(SET-05, SEND-10). -/
+def Model.undoSeconds (m : Model) : Nat := min 30 (max 5 m.prefs.undoSeconds)
+
 def newOp (m : Model) (what : What) : Model × Op :=
   ({ m with next := m.next + 1 }, { id := s!"{m.nonce}-{m.next}", what, made := m.now, usual := usual m })
 
@@ -912,7 +928,7 @@ def Bulk.partActs (b : Bulk) (part : List String) : List (Act × List String) :=
   match b.act with
   | .expire => let s := if b.spare.contains "kept" then b.spare else "kept" :: b.spare; [(.done, s), (.expire, s)]
   | .done => [(.done, b.spare)]
-  | .junk ph spam => let these := Std.HashSet.ofList part; [(.junk (ph.filter these.contains) spam, [])]
+  | .junk ph spam => let these := Std.HashSet.ofList part; [(.junk (ph.filter these.contains) spam, b.spare)]
   | a => [(a, [])]
 
 def Act.bulkWord : Act → String
@@ -1075,6 +1091,16 @@ def openMessage (m : Model) (id : String) : Step :=
   | some r => ({ m with open' := some id, letter := none, saved := none, asText := false, remote := false, checked := false, everyone := false, more := false, error := "" },
       [.forget, .fetch m.gen { r with marks := m.held.marks r } (around m (written m) r)])
 
+/-- What follows when the open message has left: on a phone the list returns; beside the list the next message opens.
+`next` is its neighbour as it was before. -/
+def moveOn (next : Option (Option String)) : Step → Step
+  | (m, cs) => match next with
+    | none => (m, cs)
+    | some n => let (m, cs') := match n, m.idiom with
+        | some id, "pad" | some id, "mac" => openMessage m id
+        | _, _ => closeMessage m
+      (m, cs ++ cs')
+
 def doAct (m : Model) (a : Act) (ids : List String) (target : String := "") : Step :=
   let on := applies m a ids
   if on.isEmpty then (m, []) else
@@ -1085,14 +1111,7 @@ def doAct (m : Model) (a : Act) (ids : List String) (target : String := "") : St
     | some id => if on.contains id && a.leaves then some (neighbour m id) else none
     | none => none
   -- more than the vault takes at once goes in parts, with an Undo of its own (BULK-04)
-  let (m, cs) := if on.length > Vault.Bulk.PART then startBulk m target a on else perform m (.act a on) (some words)
-  match next with
-  | none => (m, cs)
-  -- on a phone the list returns; beside the list the next message opens
-  | some n => let (m, cs') := match n, m.idiom with
-      | some id, "pad" | some id, "mac" => openMessage m id
-      | _, _ => closeMessage m
-    (m, cs ++ cs')
+  moveOn next (if on.length > Vault.Bulk.PART then startBulk m target a on else perform m (.act a on) (some words))
 
 def undo (m : Model) : Step :=
   match m.undoable with

@@ -99,6 +99,7 @@ def Finding.again (f : Finding) (m : Model) : Finding :=
   let counts : Std.HashMap String Nat := f.hits.foldl (init := {}) fun c (h, k) =>
     if k.junk.isSome || k.sent || who.own.contains h.sender then c else c.insert h.sender ((c.getD h.sender 0) + 1)
   ({ f with marking := Vault.Bulk.select .done f.ticked who m.now hs, expiring := Vault.Bulk.select .expire f.ticked who m.now hs
+            blocking := Vault.Bulk.select .block f.ticked who m.now hs
             everyone := (counts.toArray.qsort fun x y => x.2 > y.2 || (x.2 == y.2 && x.1 < y.1)).toList } : Finding).ways m
 
 /-- The buttons can act: everything was looked through, or 25,000 were found (BULK-02). -/
@@ -250,7 +251,7 @@ def Model.unsettle (m : Model) (bid : String) : Model :=
     { m with grouped, allSenders, settled := m.settled.filter (·.1 != bid) }
 
 /-- What an action on these of what was found takes off By sender's lists: each that was in the Inbox, and, when it
-expires, each that was counted. -/
+expires or goes to Junk, each that was counted. -/
 def Finding.less (f : Finding) (m : Model) (expires : Bool) (ids : List String) : Std.HashSet String × Std.HashMap String (Nat × Nat) :=
   let these : Std.HashSet String := ids.foldl (·.insert ·) {}
   f.hits.foldl (init := (these, {})) fun (ids, less) (h, k) =>
@@ -275,6 +276,60 @@ def startSettled (m : Model) (target : String) (a : Act) (ids : List String) (sp
   let (m', cs) := startBulk m target a ids spare
   if m'.held.bulks.any (·.id == bid) then (m'.settle bid gone.1 gone.2, cs) else (m', cs)
 
+/-! ## Blocking a sender, and moving their mail to Junk (BULK-13) -/
+
+/-- Whom "Block and move N to Junk" blocks: the one address or whole domain the sheet is about, as a rule would name it,
+or why it cannot. Never the owner's own, a shared provider, a contact, or a domain with an address in it left out: a block
+on the domain would take that one's new mail too (JUNK-06). -/
+def Finding.blocks (f : Finding) (m : Model) : Except String String :=
+  if f.results then .error "" else
+  match f.targets with
+  | [t] =>
+    let who := m.who []
+    match m.ruleSender t with
+    | none => .error "Shared providers and your own addresses and domains are never blocked."
+    | some s =>
+      if !f.off.isEmpty then .error "With an address unticked there is no block: it would catch that address's new mail too." else
+      let known (a : String) := who.knows (Vault.fold a)
+      if t.isDomain && !f.ticked.contacts && (who.contacts.contains (Vault.fold s) || f.everyone.any fun (a, _) => known a) then .error s!"Some of {t.label} are your contacts, and a block would catch their new mail too. Include them under Left alone to block all of it."
+      else if !t.isDomain && known s then .error s!"{s} is a contact. Remove it from your contacts first."
+      else .ok s
+  | _ => .error ""
+
+def Model.blocked (m : Model) (sender : String) : Bool := m.rulings.any fun r => r.block && Vault.fold r.sender == Vault.fold sender
+
+/-- The button's words, naming how many it moves; `none` when there is nothing to do or it may not. -/
+def Finding.blockLabel (f : Finding) (m : Model) : Option String :=
+  match f.blocks m with
+  | .error _ => none
+  | .ok s =>
+    let n := f.blocking.change
+    if !f.ready || (m.blocked s && n == 0) then none else
+    some (if m.blocked s then s!"Move {num n} to Junk" else if n == 0 then "Block" else s!"Block and move {num n} to Junk")
+
+/-- What it does, or why it is not offered. -/
+def Finding.blockWords (f : Finding) (m : Model) : String :=
+  match f.blocks m with
+  | .error why => why
+  | .ok s =>
+    let whom := if s.startsWith "@" then s!"everybody at {s.drop 1}" else s
+    if m.blocked s then s!"New mail from {whom} goes to Junk already. What came through Gmail is marked as spam there too."
+    else s!"New mail from {whom} goes to Junk too, without a notification. What came through Gmail is marked as spam there. Undo all brings the mail back; the block stays until you lift it in Settings, under Contacts and blocked."
+
+/-- The sender is blocked, and what was found goes to Junk as one action with one Undo, which leaves the block (BULK-13). -/
+def blockGo (m : Model) (f : Finding) : Step :=
+  match f.blocks m, f.blockLabel m with
+  | .ok s, some _ =>
+    let ids := f.blocking.ids
+    let told : List Cmd := if m.blocked s then [] else [.rule m.gen s (some "block")]
+    let m := { m with finding := none, busy := if told.isEmpty then m.busy else s!"Blocking {s}" }
+    -- the open message goes with the rest, and the list it returns to has the Undo of all of them
+    let next := m.open'.bind fun id => if ids.contains id && m.editing.isNone then some (neighbour m id) else none
+    let (m, cs) := moveOn next (startSettled m f.label (.junk [] true) ids (spareOf f.ticked .block) (f.less m true ids))
+    (m, told ++ cs)
+  | .error why, _ => ({ m with error := why }, [])
+  | _, _ => (m, [])
+
 /-- A sheet's button: what it changes goes in parts with one Undo, sparing what was not ticked in; Unsubscribe first
 leaves by the list's header, and marks whatever the list answers. Expire asks first (BULK-02, BULK-05, BULK-07). -/
 def findGo (m : Model) (a : Action) : Step :=
@@ -284,6 +339,7 @@ def findGo (m : Model) (a : Action) : Step :=
     if !f.ready then (m, []) else
     -- the contacts as this device knows them now, not when the search ran (BULK-03)
     let f := f.again m
+    if a.blocks then blockGo m f else
     let sel := if a.expires then f.expiring else f.marking
     let act : Act := if a.expires then .expire else .done
     let spare := spareOf f.ticked a
@@ -589,8 +645,15 @@ def findStep (msg : Msg) (m : Model) : Step :=
   | .findAll ts label => findStart m ts label
   | .findFrom address => findFrom m address
   | .findLists marks => findLists m marks
+  -- the sender's own way to be blocked: all of their mail first, with what the block would move (BULK-13)
+  | .findBlock address =>
+    let (m, cs) := findFrom m address
+    ({ m with finding := if cs.isEmpty then m.finding else m.finding.map ({ · with toBlock := true }) }, cs)
   | .findWider => match m.finding.bind (·.wider) with
-    | some t => findStart m [t] t.label
+    | some t =>
+      let toBlock := m.finding.any (·.toBlock)
+      let (m, cs) := findStart m [t] t.label
+      ({ m with finding := m.finding.map ({ · with toBlock }) }, cs)
     | none => (m, [])
   | .findInclude inc => ({ m with finding := m.finding.map fun f => ({ f with ticked := inc } : Finding).again m }, [])
   | .findSender a on => ({ m with finding := m.finding.map fun f =>

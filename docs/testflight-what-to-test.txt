@@ -3,6 +3,10 @@ MailVault v3, now the current version (0.3.0). It installs in place of the old M
 Enter your v3 vault's address, sign in with the browser, then unlock with the v3 passphrase. It is not the passphrase of today's app. A phone that is unlocked already stays so.
 
 New in this build:
+- Undo send for as long as you like: Settings, Writing, from 5 to 30 seconds.
+- Send and mark done, also there and off at first: once a reply or a forward was sent, the message it answers is marked done, with Undo.
+- Block and move to Junk in one step. In a message, under "Sender and address", "Block, and move its mail to Junk…" shows all of the sender's mail first and how many it would move. Undo all brings the mail back; the block stays until you lift it in Settings.
+- Splits. People, Automated and Invitations in Mailboxes show parts of the Inbox. "Pin as split" in Search keeps a search beside them, and Done all on one shows what it would take first.
 - A device far behind the vault starts again from the newest mail, as a new one does, and does not read every change since. A phone set up before the import shows today's mail within seconds. What waits to be sent and your drafts stay.
 - Junk. Inbox mail is looked at on the device, and a row may say "Spam?" or "Phishing?". Open it to see why. "Move N to Junk" asks first, and Undo brings them back.
 - "Sender, list and address" at the end of a message: report it, block its sender, unsubscribe, or set the address it came to aside in a box.

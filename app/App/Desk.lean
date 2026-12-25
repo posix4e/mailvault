@@ -12,7 +12,7 @@ open Lean Vault
 
 inductive Fate where
   | draft
-  /-- It was sent by the owner, and the vault has not been asked: for 8 seconds it can be taken back, and then it goes as
+  /-- It was sent by the owner, and the vault has not been asked: for some seconds it can be taken back (SEND-10), and then it goes as
   soon as it can (`due`) (SEND-10, SEND-14). -/
   | leaving (sending : String) (due : Bool)
   /-- The vault was asked, or may have been. Only its answer decides now (SEND-11). -/

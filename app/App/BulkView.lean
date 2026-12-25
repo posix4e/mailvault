@@ -15,6 +15,7 @@ open Vault.Bulk (Action Include)
 private abbrev H := Html Msg
 private def quiet (h : H) : H := Html.tone .secondary h
 private def when' (c : Bool) (h : H) : List H := if c then [h] else []
+private def idle (m : Model) : Bool := m.busy.isEmpty
 
 def dayText (m : Model) (t : Nat) : String := let c := civil m.zone t; s!"{c.date} {c.year}"
 
@@ -94,6 +95,12 @@ def findingSheet (m : Model) : H :=
       -- Gmail is asked a few hundred at a time, so its inbox follows later (BULK-11)
       when' (m.prefs.gmailArchive && max d.change f.expiring.change > Vault.Bulk.PART)
         (quiet (.text "Archive in Gmail is on: Gmail follows some hundreds a minute, so its inbox may take a while to catch up." .footnote))
+    -- Block, among the first buttons when the sheet was opened for it, otherwise at the end (BULK-13)
+    let block : List H :=
+      (match f.blockLabel m with
+       | some label => [ .identified "find-block" (.button label .destructive (if idle m then some (.findGo .block) else none)) ]
+       | none => []) ++
+      when' (f.ready && !(f.blockWords m).isEmpty) (.identified "block-words" (quiet (.text (f.blockWords m) .caption)))
     let lists : List H :=
       if !f.ready then [] else
       [ .section "From" "Untick an address to leave its mail out."
@@ -118,7 +125,7 @@ def findingSheet (m : Model) : H :=
            includeSwitch "snoozed" "snoozed" w.snoozed inc.snoozed (fun b => { inc with snoozed := b }) ++
            includeSwitch "kept" "kept (Expire never takes them)" w.kept inc.kept (fun b => { inc with kept := b }) ++
            includeSwitch "boxed" "in boxes" w.boxed inc.boxed (fun b => { inc with boxed := b }) ++
-           includeSwitch "contacts" "from your contacts" d.left.contact inc.contacts (fun b => { inc with contacts := b }) ++
+           includeSwitch "contacts" "from your contacts" (max d.left.contact f.blocking.left.contact) inc.contacts (fun b => { inc with contacts := b }) ++
            when' (d.left.toread + d.left.snoozed + d.left.kept + d.left.boxed + d.left.contact == 0 && !inc.toread && !inc.snoozed && !inc.kept && !inc.boxed && !inc.contacts)
              (quiet (.text "Nothing found is left alone." .caption))),
         .section "Unsubscribe" ""
@@ -130,10 +137,11 @@ def findingSheet (m : Model) : H :=
              (quiet (.text s!"{plural (f.offers.length - f.leaving.length) "list is" "lists are"} not left: {if f.offers.length - f.leaving.length == 1 then "its address is" else "their addresses are"} left out." .caption)) ++
            when' (f.unlooked > 0)
              (quiet (.text s!"The newest mail of the {num LOOKS} addresses with the most was looked at; {plural f.unlooked "address was" "addresses were"} not, and {if f.unlooked == 1 then "is" else "are"} not unsubscribed from." .caption)) ++
-           when' (f.wrong > 0) (quiet (.text s!"{plural f.wrong "message looks" "messages look"} wrong or like phishing: nothing is sent to whoever wrote {if f.wrong == 1 then "it" else "them"}." .caption))) ]
+           when' (f.wrong > 0) (quiet (.text s!"{plural f.wrong "message looks" "messages look"} wrong or like phishing: nothing is sent to whoever wrote {if f.wrong == 1 then "it" else "them"}." .caption))) ] ++
+        (if f.toBlock || f.results || block.isEmpty then [] else [ .section "Block" "" block ])
     .sheet (if f.results then s!"All found for {f.label}" else s!"Everything from {f.label}") (some .findClose)
       ([ .col <| body ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote))),
-         .col buttons ] ++
+         .col ((if f.toBlock then block else []) ++ buttons) ] ++
        (if lists.isEmpty then [] else [ .list lists ]) ++
        [ .button "Close" .cancel (some .findClose), bulkAlert m ])
       (size := .large)
