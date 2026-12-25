@@ -15,7 +15,7 @@ export async function freshVault(): Promise<CryptoKeyPair> {
 
 /** Nothing at all: a vault nobody has set up. */
 export async function empty(): Promise<void> {
-  const tables = ["sessions", "notices", "notified", "epoch_keys", "holders", "epochs", "messages", "claims", "changes", "ops", "op_items", "prefs", "jobs", "cards", "events", "owned", "gmail_ids", "moved", "pieces", "in_box", "gmail_accounts", "gmail_todo", "gmail_doubts", "gmail_queue", "gmail_did", "gmail_starts", "drafts", "draft_files", "sends", "echoes", "rulings", "caught", "boxes", "came", "told", "leases", "rules", "ruled", "lists", "list_of", "left_lists"];
+  const tables = ["sessions", "notices", "notified", "epoch_keys", "holders", "epochs", "messages", "claims", "changes", "ops", "op_items", "prefs", "jobs", "cards", "events", "owned", "gmail_ids", "moved", "pieces", "in_box", "gmail_accounts", "gmail_todo", "gmail_doubts", "gmail_queue", "gmail_did", "gmail_starts", "drafts", "draft_files", "sends", "echoes", "rulings", "caught", "boxes", "came", "told", "leases", "rules", "ruled", "lists", "list_of", "left_lists", "splits"];
   // each delete below goes round the triggers, so the tallies are set back by hand
   await env.DB.prepare("UPDATE tallies SET every = 0, inbox = 0, toread = 0, done = 0, sent = 0, junk = 0").run();
   await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));

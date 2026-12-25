@@ -1,4 +1,4 @@
-import App.Rules
+import App.Splits
 
 /-! # Each message's step -/
 
@@ -130,6 +130,8 @@ def onHost (h : Host) (m : Model) : Step :=
     let leaving := if m.prefs.junkAuto then js.filterMap (·.leave) else []
     (m, (if js.isEmpty then [] else [.verdicts m.gen js]) ++ cs0 ++ (if leaving.isEmpty then [] else [.leaveLists leaving]) ++ cs)
   | .sortedBefore rulings boxes => ({ m with rulings, boxes }, [])
+  | .splitsBefore ss counts => ({ m with splits := ss, splitCounts := counts }, [])
+  | .splits gen ss => fresh m gen fun m => onSplits m ss
   | .lists gen ls more => fresh m gen fun m => ({ m with lists := ls, listsMore := more }, [])
   | .rules gen rs counted => fresh m gen fun m =>
     -- what each caught, as last counted, when this answer did not count it
@@ -158,7 +160,7 @@ def onHost (h : Host) (m : Model) : Step :=
     | some l => if l.token != token then (m, []) else
       -- a row that is here already is as new as this one, or newer
       let held := rows.foldl (init := m.held) fun h r => if h.rows.contains r.id then h else h.put r
-      ({ m with held, net := .ok, look := some { l with ids := (rows.map (·.id)).toArray, looked, total, oldest, whole, running := !ended } }, [])
+      countSplit { m with held, net := .ok, look := some { l with ids := (rows.map (·.id)).toArray, looked, total, oldest, whole, running := !ended } }
     | none => (m, [])
   | .finding gen token looked total found => fresh m gen fun m =>
     ({ m with finding := m.finding.map fun f => if f.token == token then { f with looked, total, found } else f }, [])
@@ -444,7 +446,8 @@ def chooseStep (msg : Msg) (m : Model) : Step :=
 /-! ## ⌘K (QCK-04) -/
 
 def commandStep (msg : Msg) (m : Model) : Step :=
-  let typedNow (s : String) : Command := { typed := s, shown := filter m.zone s m.open'.isSome }
+  let pinned := m.splits.map fun s => ({ label := s.line, words := ["go", "split"], go := .split s.id } : Entry)
+  let typedNow (s : String) : Command := { typed := s, shown := filter m.zone s m.open'.isSome pinned }
   match msg with
   | .command => ({ m with command := some (typedNow "") }, [])
   | .commandText s => ({ m with command := m.command.map fun _ => typedNow s }, [])
@@ -470,6 +473,7 @@ def Model.goes (m : Model) (g : Go) : List Msg :=
   | .compose => [.write] | .search => [.find] | .undo => [.undo]
   | .chooseAll => [.pickAll] | .chooseFromHere => [.pickFromHere] | .letGo => [.letGo]
   | .fetch => [.refresh] | .doneAll => [.sweepAsk]
+  | .cut c => [.cutTo c] | .split id => [.openSplit id]
   | .place l => [.goTo l] | .drafts => [.drafts] | .bySender => [.groupInbox] | .lists => [.listsPage]
   | .rules => [.rulesPage] | .blocked => [.page .blocked] | .boxes => [.page .boxes] | .settings => [.settings]
   | .devices => [.page .devices]
@@ -518,7 +522,7 @@ def step (msg : Msg) (m : Model) : Step :=
   | .closeMailboxes => ({ m with mailboxes := false }, [])
   | .goTo l =>
     let (m, put) := putAway m.letGo
-    let m := { m with lst := l, mailboxes := false, atDrafts := false, look := none, window := 100, open' := none, letter := none, page := .none, wanted := none }
+    let m := { m with lst := l, cut := none, mailboxes := false, atDrafts := false, look := none, window := 100, open' := none, letter := none, page := .none, wanted := none }
     (fun ((m', cs) : Step) => (m', put ++ cs)) <|
     -- what is in these lists may be older than the mail this device holds
     if (l.ascending || l == .expired || l == .toread || (match l with | .box _ => true | _ => false)) && m.net == .ok && !m.paging then ({ m with paging := true }, [.forget, .more m.gen l none]) else (m, [.forget])
@@ -600,7 +604,8 @@ def step (msg : Msg) (m : Model) : Step :=
     ({ m with look := some (m.look.getD { junk := m.lst == .junk }), atDrafts := false, mailboxes := false, open' := none, letter := none, page := .none, error := "" }, cs ++ [.forget])
   | .findText s => ({ m with look := m.look.map ({ · with typed := s }), error := "" }, [])
   | .findNow => match m.look with
-    | some l => look m { l with asked := l.typed, want := 50, window := 100, bar := none }
+    -- other words typed into a split are a search of their own (SPL-04)
+    | some l => look m { l with asked := l.typed, want := 50, window := 100, bar := none, split := if l.typed == l.asked then l.split else none }
     | none => (m, [])
   | .findMore => match m.look with
     | some l => look m { l with want := l.want + 100 }
@@ -691,6 +696,9 @@ def step (msg : Msg) (m : Model) : Step :=
     | some til => let (m', cs') := doAct m' (.snooze til) m.keeping; (m', cs ++ cs')
     | none => (m', cs)
   | .sweepAsk => idle <|
+    -- a split is done from the preview, which shows what it would take (SPL-02)
+    if let some s := m.look.bind fun l => l.split.bind fun _ => m.splitOf l then findQuery m s.query else
+    if m.look.isNone && m.cutNow.isSome then cutAll m else
     -- it is counted at the vault, so it needs one (OFF-04); and what waits must be there before the count is right
     if m.net != .ok || !m.held.ops.isEmpty then ({ m with error := "Done all needs a connection: the vault counts the Inbox first." }, []) else
     ({ m with busy := "Counting the list", error := "" }, [.sweepCount m.gen m.held.seq (boxOf m)])
@@ -721,6 +729,11 @@ def step (msg : Msg) (m : Model) : Step :=
   | .pick _ | .pickTo _ | .pickAll | .pickFromHere | .pickFrom _ | .letGo | .selectMode | .pickedDone | .pickedUndone | .pickedRestore | .pickedExpire | .pickedLeave
   | .pickedEverything => chooseStep msg m
   | .command | .commandText _ | .commandMove _ | .commandClose => commandStep msg m
+  | .cutAll => idle (cutAll m)
+  | .pinSplit => idle (pinSplit m)
+  | .unpinSplit id => idle (unpinSplit m id)
+  -- handled in `stepOne`, by the steps they begin with
+  | .cutTo _ | .openSplit _ => (m, [])
   -- handled in `stepAll`, as the messages they stand for
   | .commandRun | .commandPick _ => (m, [])
   | .findQuery q => if bulkable m.zone q then findQuery m q else (m, [])
@@ -809,6 +822,7 @@ def barStatus (m : Model) : String :=
 def keepReady (was m : Model) : Model :=
   if m.phase != .opened then { m with listed := none, circle := none } else
   let m := { m with listed := some (InOrder.next m.listed m.held m.lst (m.edge m.lst) m.now) }
+  let m := m.recut
   let stale := match m.circle with
     | some c => c.senders != m.senders || (was.syncing && !m.syncing && c.ver != m.held.ver)
     | none => true
@@ -819,13 +833,25 @@ def keepReady (was m : Model) : Model :=
     if still.length == m.picked.size then m else { m with picked := Std.HashSet.ofList still }
   m.rebar
 
+/-- One message's step. A split begins as another place does: the Inbox, or Search. -/
+def stepOne (msg : Msg) (m : Model) : Step :=
+  match msg with
+  | .cutTo c => let (m, cs) := step (.goTo .inbox) m; ({ m with cut := some c }, cs)
+  | .openSplit id => match m.splits.find? (·.id == id) with
+    | none => (m, [])
+    | some s =>
+      let (m, cs) := step .find { m with lst := .inbox, cut := none, look := none }
+      let (m, cs') := look m { typed := s.query, asked := s.query, split := some id }
+      (m, cs ++ cs')
+  | _ => step msg m
+
 /-- A step, and on a Mac the menu bar told when what it says has changed. -/
 def stepAll (msg : Msg) (m : Model) : Step :=
   let (m', cs) := match msg with
-    | .host (.test what arg) => (tested what arg m).foldl (fun (m, cs) x => let (m', c) := step x m; (m', cs ++ c)) (m, [])
-    | .commandRun => (m.commandMsgs none).foldl (fun (m, cs) x => let (m', c) := step x m; (m', cs ++ c)) (m, [])
-    | .commandPick i => (m.commandMsgs (some i)).foldl (fun (m, cs) x => let (m', c) := step x m; (m', cs ++ c)) (m, [])
-    | _ => step msg m
+    | .host (.test what arg) => (tested what arg m).foldl (fun (m, cs) x => let (m', c) := stepOne x m; (m', cs ++ c)) (m, [])
+    | .commandRun => (m.commandMsgs none).foldl (fun (m, cs) x => let (m', c) := stepOne x m; (m', cs ++ c)) (m, [])
+    | .commandPick i => (m.commandMsgs (some i)).foldl (fun (m, cs) x => let (m', c) := stepOne x m; (m', cs ++ c)) (m, [])
+    | _ => stepOne msg m
   let m' := keepReady m m'
   let s := barStatus m' ++ (match m'.login with | some true => " +" | some false => " -" | none => "")
   if m'.idiom == "mac" && s != m'.bar then ({ m' with bar := s }, cs ++ [.bar (barStatus m') (needsOwner m').isSome (m'.phase != .opened) m'.login]) else (m', cs)

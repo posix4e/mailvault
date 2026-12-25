@@ -25,6 +25,7 @@ def linkArgs : IO (Array String) := do
 lean_lib Desk
 lean_lib BulkTest
 lean_lib QuickTest
+lean_lib SplitTest
 
 @[default_target]
 lean_exe apptest where

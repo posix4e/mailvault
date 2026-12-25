@@ -147,6 +147,15 @@ A rule sends a sender's, or a whole domain's, new mail straight to Done, or to D
 
 **Gmail's Trash** (`Prefs.gmailTrash`, GML-16) is a switch under Gmail, shown only with Archive in Gmail on, and off at first. A swipe can be Everything from… (`bulk` in `swipes`), which opens the sheet for the row's sender.
 
+## Splits
+
+Parts of the Inbox, in Mailboxes and the sidebar and by name in ⌘K (`app/App/Splits.lean`). They hide nothing from the Inbox.
+
+- **Built in** (SPL-05): People, Automated and Invitations are the held Inbox rows that `Cut.takes` lets through, kept from step to step (`Model.recut`). `Model.lst` stays the Inbox, so choosing, j and k and Undo need nothing of their own. While the vault has more of the Inbox than is held, the count says "so far", and Done all names its preview "in the newest mail held here".
+- **Pinned** (SPL-01, SPL-04): "Pin as split" keeps what was typed, sealed (`Vault.sealSplit`, `POST /api/splits`). Opening one is a search of `in:inbox` and its words (`Split.query`), so it needs a connection for what is not held here, and other words typed into it are a plain search. A search of marks and places alone, of Junk or of another place cannot be pinned (`pinnable`). How many it found, and when, stays on this device (`splitCounts`).
+- **Done all** (SPL-02) opens the preview: over the held rows for a built-in one, over all the vault has for a pinned one (`findQuery`).
+- New mail in a split notifies as Inbox mail does: the vault cannot tell what is in one.
+
 ## The Mac's build
 
 The same app as Mac Catalyst, for both kinds of Mac, in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its

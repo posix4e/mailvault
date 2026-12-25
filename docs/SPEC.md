@@ -56,7 +56,8 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   assistants and when they were seen; what each assistant did, to which item and when; its requests;
   preferences; for each list, how much came, how many in a row were never opened, its newest message,
   until when it is muted, when and how the owner left it, whether the list took it and where its later mail
-  goes; for each rule, where it sends mail, whether it covers a whole domain and when it was made; counts, times
+  goes; for each rule, where it sends mail, whether it covers a whole domain and when it was made; how many splits
+  there are and when each was pinned; counts, times
   and error codes of background work, and which device did it.
 
 ## Words
@@ -148,10 +149,11 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 ## LST: lists and reading
 
 - **LST-01** `p3` The app opens on the Inbox, newest first. The other lists are Expiring, To read,
-  Snoozed, Sent, Done, Junk, Drafts, All mail and one for each box.
+  Snoozed, Sent, Done, Junk, Drafts, All mail, one for each box and one for each split.
 - **LST-02** `p3` A new device shows its newest mail within 10 seconds of unlocking on an ordinary
   connection, and can read, search and act at once. It never has to download the whole archive.
-- **LST-03** `p3` Counts are the vault's, for all its mail, not only what the device holds.
+- **LST-03** `p3` Counts are the vault's, for all its mail, not only what the device holds. A pinned split's is that of
+  its last whole search, with when; a built-in split's is of what the device shows, and says so if there may be more.
 - **LST-04** `p3` Scrolling reaches all the way back. Each message appears exactly once, also when mail
   arrives meanwhile, and the list says when it has ended.
 - **LST-05** `p3` A row shows the sender's name, the subject, the start of the text and when it came: a
@@ -296,6 +298,16 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - **QCK-04** `p9` On an iPad or a Mac, ⌘K finds any action or place by its name. A sender, list or query typed there
   opens the "Everything from…" preview, and never acts on it directly.
 - **QCK-05** `p9` The chosen row stays in view as the choice moves.
+
+## SPL: splits
+
+- **SPL-01** `p9` A search can be pinned as a split beside the Inbox, on every device, with how many its last whole search
+  found and when.
+- **SPL-02** `p9` A split's Done all opens the "Everything from…" preview over its Inbox mail, and never acts at once.
+- **SPL-03** `p9` What a split searches for is sealed. The vault knows how many there are and when each was pinned.
+- **SPL-04** `p9` A pinned split shows the Inbox mail that Search finds for its words, and nothing else.
+- **SPL-05** `p9` Three splits are built in: People, the Inbox mail from contacts; Automated, what no person wrote; and
+  Invitations. Splits take nothing out of the Inbox itself.
 
 ## LIFE: snooze, keep and expire
 

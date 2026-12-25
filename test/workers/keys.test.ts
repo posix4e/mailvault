@@ -293,7 +293,7 @@ describe("who may do what", () => {
       "GET /api/index": ["phone", "read", "all"], "GET /api/cards": ["phone", "read", "all"], "GET /api/pieces/{id}": ["phone", "read", "all"], "POST /api/pieces": ["phone"],
       "POST /api/rows": ["phone", "read", "all"],
       "GET /api/rulings": ["phone"], "POST /api/rulings": ["phone"], "POST /api/verdicts": ["phone"], "POST /api/known": ["phone"], "POST /api/leave": ["phone"], "POST /api/seen": ["phone"], "GET /api/lists": ["phone"], "POST /api/lists": ["phone"], "GET /api/caught/{id}": ["phone"],
-      "GET /api/rules": ["phone"], "POST /api/rules": ["phone"], "GET /api/ruled/{id}": ["phone"], "POST /api/ruled/return": ["phone"], "GET /api/boxes": ["phone", "read", "all"], "POST /api/boxes": ["phone", "act", "all"],
+      "GET /api/rules": ["phone"], "POST /api/rules": ["phone"], "GET /api/ruled/{id}": ["phone"], "POST /api/ruled/return": ["phone"], "GET /api/splits": ["phone"], "POST /api/splits": ["phone"], "GET /api/boxes": ["phone", "read", "all"], "POST /api/boxes": ["phone", "act", "all"],
       "GET /api/events/{id}": ["phone", "read", "all"],
       "GET /api/health": ["phone", "read", "all"],
       "GET /api/epoch": ["phone", "draft", "all"], "GET /api/did": ["phone"],

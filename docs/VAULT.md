@@ -284,6 +284,15 @@ One look (`ruleFor`) by the keys of `rules` and `rulings` decides, before the ro
 | `GET /api/ruled/{mark}?after=&limit=` | | `items`, newest first, live and expired, at most 200 a page, and `next` (`at.msg`), null on the last |
 | `POST /api/ruled/return` | `mark`, `op`, `after` (optional: the last answer's `next`) | as `/api/ops`, and `more` and `next` (`at.msg`, null when nothing more) |
 
+## Splits
+
+`src/sort/splits.ts`, migration 0016. A split is a search pinned beside the Inbox. The device seals its words to the newest key with `split`, its id and the epoch as what it is bound to, so the vault keeps only that, its id and when it was made (SPL-03). There can be 50, of at most 2,048 bytes sealed. For the owner's devices only: no assistant sees them.
+
+| Request | Body | Answer |
+|---|---|---|
+| `GET /api/splits` | | `splits: [{id, epoch, sealed, made}]`, the first pinned first |
+| `POST /api/splits` | `id` (32 hex digits, the device's), `epoch`, `sealed`; or `sealed` null to unpin | `ok`; `splits-full` with 50 there already |
+
 ## Health
 
 `src/health/`. `GET /api/health` gives what needs the owner, worst first, as codes: mail not stored, the vault's clock stopped, Gmail to be connected again, no mail for 12 hours where 14 came in the week before, a job that failed three times running, Gmail mail and changes given up on, messages nobody knows of. Also how much is held, will expire, and came this week by each way (`came`). The words are the device's. A problem is told of by a notice that says only "MailVault needs you": once, and then each day until it is put right (`told`).
