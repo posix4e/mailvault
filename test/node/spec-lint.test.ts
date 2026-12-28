@@ -26,7 +26,7 @@ describe("reading the spec", () => {
   });
 
   it("refuses a spec that has grown too long, or does not say which phases are finished", () => {
-    expect(parseSpec(spec(...Array(721).fill("x"))).problems.join()).toMatch(/720 is the most/);
+    expect(parseSpec(spec(...Array(761).fill("x"))).problems.join()).toMatch(/760 is the most/);
     expect(parseSpec("# Spec\n").problems.join()).toMatch(/exactly one line/);
     expect(parseSpec("Phases finished: soon\n").problems.join()).toMatch(/not a phase/);
   });

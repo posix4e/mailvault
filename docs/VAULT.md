@@ -39,7 +39,7 @@ The spec says what must hold ([SPEC.md](SPEC.md)); this says how the Worker make
 
 Each has an id the device made. The row in `ops` is written first in the batch, so a second request with that id fails as a whole and is told what the first did. `op_items` holds each mark before and after. Undo puts a mark back only if it is still what that operation made it.
 
-`POST /api/ops` takes `op` and `do`: `act`, `ids` (at most 500), and what the act needs. It answers `changed` and `skipped: [{id, why}]`, `why` one of `unknown`, `expired`, `too-late`, `cannot-snooze`, `not-yours`, `nothing-to-do`, `spared`. `done` and `expire` take an optional `spare`, any of `kept`, `toread`, `snoozed` (a snooze not yet over) and `boxed`: those are left alone, as the vault finds them when the op runs, and come back skipped as `spared` (BULK-03); one already done is `nothing-to-do`. Spared mail is not in `op_items`, so Undo does not touch it. Without `spare` both take all, as before.
+`POST /api/ops` takes `op` and `do`: `act`, `ids` (at most 500), and what the act needs. It answers `changed` and `skipped: [{id, why}]`, `why` one of `unknown`, `expired`, `too-late`, `cannot-snooze`, `not-yours`, `nothing-to-do`, `spared`. `done`, `expire` and `junk` take an optional `spare`, any of `kept`, `toread`, `snoozed` (a snooze not yet over) and `boxed`: those are left alone, as the vault finds them when the op runs, and come back skipped as `spared` (BULK-03); one already done is `nothing-to-do`. Spared mail is not in `op_items`, so Undo does not touch it. Without `spare` they take all, as before.
 
 ## Keys
 
@@ -276,6 +276,8 @@ One look (`ruleFor`) by the keys of `rules` and `rulings` decides, before the ro
 **`mvault`** (`lean/Mvault/Rules.lean`), for the owner, one passphrase a run: `rules` lists every rule, a page of 500 at a time, with whom it is for opened from `sealed` (`Vault.openSender`, the same "sender" item a ruling is); `rule ADDRESS|@DOMAIN --done|--expire30` makes or changes one, and `--off` removes it; `ruled ADDRESS|@DOMAIN [-n N]` pages through `/api/ruled/{mark}`. Before asking the vault it refuses a whole shared provider and the owner's own addresses and domains, or one above or under them, as `Vault.Bulk` decides what Everything from… offers (RULE-02); the vault refuses the same, by `nearShared` over one list kept as `Vault.Bulk.SHARED` is (`test/workers/rules.test.ts` compares them). `--as` is refused for all three before anything is asked (`scripts/mvault-check`).
 
 **Afterwards.** `afterLeave` in prefs (SET-03) is what unsubscribing also does with the sender's mail already here: `done` (the default), `expire` or `ask`; the device acts on it (UNS-08). Erasing mail deletes its `ruled` and `list_of` rows too. The swipe choices include `bulk`, which opens Everything from… on the device.
+
+**Sending** (SET-03). `undoSeconds` in prefs is how long a device waits before it asks for a message to be sent, a whole number from 5 to 30, 8 when none was chosen; anything else is refused, so nothing is ever sent at once (SEND-10). `sendDone`, off at first, has the device mark done what a reply or a forward answers once the vault said it was sent (SEND-19). The vault only keeps both.
 
 | Route | Body | Answer |
 |---|---|---|

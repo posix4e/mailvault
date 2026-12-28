@@ -491,6 +491,8 @@ Shipped.
 ### 6. Small wins and tracker control (app, prefs, one Worker fix, one LeanNative PR)
 
 **What the person does.**
+- Built first, on their own: the undo-send time, "Send and mark done", and "Block and move N to Junk" (SEND-10, SEND-19,
+  BULK-13). The rest of this stage is still to do.
 - Settings → Sending:
   - "Undo send for: 5 / 8 / 10 / 20 / 30 seconds".
   - "Send and mark done": once a reply or a forward has gone, the message it answers is marked done.

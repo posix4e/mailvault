@@ -417,6 +417,8 @@ def scanSenders (s : Server) (me : Session) (shelf : Shelf := {}) (limit : Nat :
 
 inductive Action where
   | done | expire | unsubscribeDone | unsubscribeExpire
+  /-- The sender blocked, and their mail moved to Junk (BULK-13). -/
+  | block
   deriving Repr, BEq, DecidableEq, Inhabited
 
 def Action.expires : Action → Bool
@@ -425,6 +427,10 @@ def Action.expires : Action → Bool
 
 def Action.unsubscribes : Action → Bool
   | .unsubscribeDone | .unsubscribeExpire => true
+  | _ => false
+
+def Action.blocks : Action → Bool
+  | .block => true
   | _ => false
 
 /-- What the owner ticked in. Kept mail is never expired, ticked or not. -/
@@ -463,11 +469,12 @@ def Fate.isChange : Fate → Bool
   | .change => true
   | _ => false
 
-/-- What the action itself would do to these marks: Done to mail not done, Expire to live mail not kept. -/
-def changes (a : Action) (m : Marks) : Bool := if a.expires then m.live && !m.kept else m.done.isNone
+/-- What the action itself would do to these marks: Done to mail not done, Expire to live mail not kept, Block
+to live mail, done or not. -/
+def changes (a : Action) (m : Marks) : Bool := if a.expires then m.live && !m.kept else if a.blocks then m.live else m.done.isNone
 
-/-- Already as the action would leave it: done, or for Expire no longer live. -/
-def already (a : Action) (m : Marks) : Bool := if a.expires then !m.live else m.done.isSome
+/-- Already as the action would leave it: done, or for Expire and Block no longer live. -/
+def already (a : Action) (m : Marks) : Bool := if a.expires || a.blocks then !m.live else m.done.isSome
 
 /-- What an action does to one message. Junk, Sent and the owner's own mail are never touched; then what is already so;
 then what is left alone unless ticked. -/
@@ -681,7 +688,7 @@ theorem fate_change (a : Action) (inc : Include) (who : Who) (now : Nat) (h : Hi
   split at hf; · cases hf
   rename_i h9
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', not_and, Bool.not_eq_true] at h1 h2 h3 h4 h5 h6 h7 h8 h9
-  cases he : a.expires <;> cases hk : m.kept <;> simp_all [changes, already, Option.isSome_iff_ne_none]
+  cases he : a.expires <;> cases hb : a.blocks <;> cases hk : m.kept <;> simp_all [changes, already, Option.isSome_iff_ne_none]
 
 theorem mem_select (a : Action) (inc : Include) (who : Who) (now : Nat) (hs : List (Hit × Marks)) (id : String)
     (h : id ∈ (select a inc who now hs).ids) : ∃ x ∈ hs, x.1.id = id ∧ fate a inc who now x.1 x.2 = .change := by
@@ -700,7 +707,7 @@ theorem mem_select (a : Action) (inc : Include) (who : Who) (now : Nat) (hs : Li
   refine ⟨(hh, m), hm.1, rfl, ?_⟩
   revert hm; cases fate a inc who now hh m <;> simp [Fate.isChange]
 
-/-- An action changes only what it would change: Done what is not done, Expire what is live and not kept; never Junk,
+/-- An action changes only what it would change: Done what is not done, Expire what is live and not kept, Block what is live; never Junk,
 Sent or mail the owner sent to themself (BULK-02). -/
 theorem select_only_changes (a : Action) (inc : Include) (who : Who) (now : Nat) (hs : List (Hit × Marks)) (id : String)
     (h : id ∈ (select a inc who now hs).ids) :

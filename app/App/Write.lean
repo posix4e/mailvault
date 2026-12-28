@@ -79,7 +79,7 @@ def answered? (m : Model) : Option (Row × Answered) := do
   return (r, { id := r.id, sender := e.sender.box, replyTo := e.replyTo.map (·.box), to := e.to.map (·.box), cc := e.cc.map (·.box), subject := e.subject, messageId := e.messageId
                references := e.references, date := s!"{t.date} {t.year} at {t.clock}", text := l.text })
 
-/-- It is on its way: the editor closes, and for 8 seconds it can be taken back. -/
+/-- It is on its way: the editor closes, and for the seconds the owner chose it can be taken back (SEND-10). -/
 def send (m : Model) : Step :=
   match m.editing.bind (m.paper ·.1) with
   | none => (m, [])
@@ -92,7 +92,7 @@ def send (m : Model) : Step :=
       let p := { p with fate := .leaving sending false, why := "", changed := m.now }
       -- one at a time can be taken back: the one before goes now
       let m := { m with papers := m.papers.map fun (q : Paper) => match q.fate with | .leaving s false => { q with fate := .leaving s true } | _ => q }
-      tidy ({ m.setPaper p with next := m.next + 1, editing := none, error := "", undoable := none }, [.keep [p], .leave sending])
+      tidy ({ m.setPaper p with next := m.next + 1, editing := none, error := "", undoable := none }, [.keep [p], .leave sending m.undoSeconds])
 
 def due (m : Model) (sending : Option String) : Step :=
   let on (p : Paper) : Bool := match p.fate with | .leaving s false => sending.all (· == s) | _ => false
@@ -138,7 +138,17 @@ def onSent (m : Model) (id sending state code : String) : Step :=
   | some p =>
     let whom := match (people p.draft.to).toOption.getD [] with | x :: _ => if x.name.isEmpty then x.address else x.name | [] => "somebody"
     match state with
-    | "sent" => tidy ({ m with papers := m.papers.filter (·.id != id) }, [.toss [p]])
+    | "sent" =>
+      let m := { m with papers := m.papers.filter (·.id != id) }
+      -- "Send and mark done": what it answers, only now that it was sent, with an Undo of its own (SEND-19)
+      let (m, cs) := match p.draft.answers, p.draft.calendar with
+        | some of, none =>
+          if !m.prefs.sendDone then (m, [])
+          -- while something else is written, nothing moves behind the editor
+          else if m.editing.isSome then (if (applies m .done [of]).isEmpty then (m, []) else perform m (.act .done [of]) (some s!"{Act.done.word}: {m.subject of}"))
+          else doAct m .done [of]
+        | _, _ => (m, [])
+      tidy (m, .toss [p] :: cs)
     -- still on its way there: asked again by the next turn of the clock
     | "sending" => (m.setPaper { p with fate := .asked sending }, [])
     | "unknown" =>

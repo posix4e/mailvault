@@ -233,7 +233,8 @@ def prefsOf (j : Json) : Prefs :=
   { expiryDays := (j.getObjValAs? Nat "expiryDays").toOption.getD 90, swipeLeft := (j.getObjValAs? String "swipeLeft").toOption.getD "snooze",
     swipeRight := (j.getObjValAs? String "swipeRight").toOption.getD "done", gmailArchive := (j.getObjValAs? Bool "gmailArchive").toOption.getD false, gmailArrive := (j.getObjValAs? Bool "gmailArrive").toOption.getD false
     junkCheck := (j.getObjValAs? Bool "junkCheck").toOption.getD true, junkAuto := (j.getObjValAs? Bool "junkAuto").toOption.getD true, sender := (j.getObjValAs? String "sender").toOption.getD ""
-    afterLeave := (j.getObjValAs? String "afterLeave").toOption.getD "done", gmailTrash := (j.getObjValAs? Bool "gmailTrash").toOption.getD false }
+    afterLeave := (j.getObjValAs? String "afterLeave").toOption.getD "done", gmailTrash := (j.getObjValAs? Bool "gmailTrash").toOption.getD false
+    undoSeconds := (j.getObjValAs? Nat "undoSeconds").toOption.getD 8, sendDone := (j.getObjValAs? Bool "sendDone").toOption.getD false }
 
 /-! ## Drafts on disk: sealed, as mail is, by the device itself -/
 
@@ -1472,7 +1473,7 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
           | some e => if e == edits then (true, l.filter (·.1 != id)) else (false, l)
           | none => (false, l)
         if last then fx.post (.settled id edits)
-  | .leave sending => slow do IO.sleep 8000; fx.post (.due sending)
+  | .leave sending seconds => slow do IO.sleep (seconds * 1000).toUInt32; fx.post (.due sending)
   | .search gen token line zone t want => searchMail fx gen token line zone t want
   | .drafts gen => draftList fx gen
   | .post gen p => postDraft fx gen p

@@ -553,10 +553,13 @@ def settingsView (m : Model) : H :=
             -- what unsubscribing also does with the sender's mail already here (UNS-08)
             .identified "after-leave" (.picker "After unsubscribing, its mail here" (afterLeaves.map leaveWord) ((afterLeaves.idxOf? m.prefs.afterLeave).getD 0) Msg.afterLeave),
             .identified "rules" (Html.navigates (.button (match m.rules with | some (_ :: _) => s!"Rules · {(m.rules.getD []).length}" | _ => "Rules") .plain (some .rulesPage))) ],
-        .section "Writing" "What others see as your name is the one you wrote last, and can be changed in each message."
+        .section "Writing" "What others see as your name is the one you wrote last, and can be changed in each message. If you leave the app before the time to undo is over, the message goes then."
           (match m.offers with
            | [] => [ .text "Nothing can be sent yet. On your Mac, `mvault sending` sets up one of your domains, and `mvault gmail` connects Gmail." .footnote ]
-           | as => [ .identified "sender" (.picker "New messages come from" as 0 (fun i => match as[i]? with | some a => .sender a | none => .refresh)) ]),
+           | as => [ .identified "sender" (.picker "New messages come from" as 0 (fun i => match as[i]? with | some a => .sender a | none => .refresh)),
+             .identified "undo-seconds" (.picker "Undo send for" (undoTimes.map fun n => s!"{n} seconds") ((undoTimes.idxOf? m.undoSeconds).getD 1) Msg.undoFor),
+             .identified "send-done" (.toggle "Send and mark done" m.prefs.sendDone Msg.sendDone),
+             quiet (.text "Once a reply or a forward was sent, the message it answers is marked done, with Undo." .caption) ]),
         .section "Junk" "New mail is checked, on your Mac first. What is surely spam goes to Junk by itself, and phishing is labelled. Mail that fails its sender's own checks goes to Junk as it comes."
           [ .identified "junk-check" (.toggle "Check the Inbox for spam and phishing" m.prefs.junkCheck Msg.junkCheck),
             .identified "junk-auto" (.toggle "Move spam to Junk by itself" m.prefs.junkAuto Msg.junkAuto),

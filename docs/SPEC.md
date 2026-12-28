@@ -270,6 +270,9 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   first; a tap shows everything from that sender. Grouping does not keep the rest of the app waiting, and senders show as
   they are counted, the most so far first. An action on either list, or on the sheet a row opens, takes what it changed
   off both at once, and its Undo puts it back; one on a list's counted mail waits for the whole count.
+- **BULK-13** `p9` From "Everything from…" one sender or domain, "Block and move N to Junk" does both in one step. One
+  Undo returns the mail, and the block stays until it is lifted. It is not offered for a contact, or for a domain when
+  that would also catch a contact or an address the owner unticked.
 - **BULK-10** `p9` A large action does not make a device hold more: after 20,000 messages expire at once, it holds
   about as much as before.
 - **BULK-11** `p9` With "Archive in Gmail" on, expiring in bulk also takes the mail out of Gmail's inbox.
@@ -358,7 +361,7 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   lists and automatic senders are not offered.
 - **SEND-09** `p4` Files and photos can be attached, seen with their sizes and removed. Anything over a
   limit is refused at once, naming the limit, and what is written stays.
-- **SEND-10** `p4` A sent message waits 8 seconds, during which Undo returns it to the editor. If the app
+- **SEND-10** `p4` A sent message waits the 5 to 30 seconds the owner chose, 8 at first, during which Undo returns it to the editor. If the app
   is left in that time, the message goes then if the system allows, otherwise when the app next runs, and
   shows as waiting until it has gone.
 - **SEND-11** `p4` A message is sent at most once, whatever is retried, restarted or lost, and also when
@@ -373,6 +376,9 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   vault. It says that the app has to be opened for that.
 - **SEND-15** `p4` Closing the editor, or going elsewhere, keeps what was written in Drafts, and an empty
   editor leaves nothing. Only Discard removes a draft, and it asks first.
+- **SEND-19** `p9` With "Send and mark done" on, the message a reply or a forward answers is marked done once
+  that was sent, with an Undo of its own. If it was refused, or nobody knows whether it was sent, the message stays
+  where it was. It is off at first, and an answer to an invitation never does it.
 
 ## CAL: invitations
 
@@ -386,8 +392,8 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   place, the organizer, the guests and their answers. An all-day event stays on its date in every zone,
   and a time zone that is not known is said to be. It can be added to the device's own calendar, and a
   join link opens like any link.
-- **CAL-04** `p5` Yes, No and Maybe send the organizer an answer from the invited address; if that address
-  cannot send, the event says so. It shows whether the answer is waiting, sent or failed, and cannot tell
+- **CAL-04** `p5` Yes, No and Maybe send the organizer an answer from the invited address, which can be taken back as long as a
+  message can (SEND-10); if that address cannot send, the event says so. It shows whether the answer is waiting, sent or failed, and cannot tell
   whether the organizer's calendar took it.
 - **CAL-05** `withdrawn` Left out on 2026-12-17: there is no calendar of MailVault's own. An invitation
   can be added to the device's calendar (CAL-03).
@@ -546,7 +552,7 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 ## SET: settings
 
 - **SET-01** `p3` Settings in the app covers this device, other devices, assistants, boxes, blocked
-  senders, swipes, expiry, the sending name and address, notifications and Gmail's switches.
+  senders, swipes, expiry, the sending name and address, the time to undo a send, Send and mark done, notifications and Gmail's switches.
 - **SET-02** `p5` Setup, recovery, connecting a Gmail account, the import and the purge are in `mvault`.
   The app shows their state and names the command.
 - **SET-03** `p3` A setting is the same on every device, unless it says it is for this one.

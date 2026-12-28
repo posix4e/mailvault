@@ -185,7 +185,7 @@ def onHost (h : Host) (m : Model) : Step :=
   -- only the last one asked for: a try that was overtaken is none
   | .again gen tries => if gen == m.gen && tries == m.tries && m.net == .offline && m.phase == .opened then reach "back again" m else (m, [])
   | .front now => let m := { m with now := max now m.now }; if m.phase == .opened then reach "opened" m else (m, [])
-  -- a message waiting for its eight seconds goes now, if the system still lets it (SEND-10); what is being written is kept
+  -- a message waiting to be taken back goes now, if the system still lets it (SEND-10); what is being written is kept
   | .back =>
     let ps := m.papers.filter Paper.dirty
     let (m, cs) := due m none
@@ -260,7 +260,7 @@ def onHost (h : Host) (m : Model) : Step :=
   | .facts gen counts prefs => fresh m gen fun m =>
     ({ m with counts, prefs }, [.persist [Json.mkObj [("counts", Json.mkObj (counts.map fun (k, n) => (k, toJson n)))],
       Json.mkObj [("prefs", Json.mkObj [("expiryDays", prefs.expiryDays), ("swipeLeft", prefs.swipeLeft), ("swipeRight", prefs.swipeRight), ("gmailArchive", prefs.gmailArchive), ("gmailArrive", prefs.gmailArrive), ("junkCheck", prefs.junkCheck), ("junkAuto", prefs.junkAuto), ("sender", prefs.sender),
-        ("afterLeave", prefs.afterLeave), ("gmailTrash", prefs.gmailTrash)])]]])
+        ("afterLeave", prefs.afterLeave), ("gmailTrash", prefs.gmailTrash), ("undoSeconds", prefs.undoSeconds), ("sendDone", prefs.sendDone)])]]])
   | .synced gen note => fresh m gen fun m =>
     let m := { m with syncing := false, fetching := false, tries := 0, syncs := (note :: m.syncs).take 30 }
     let (m, cs0) := checkSome (tidy (m, []))
@@ -505,6 +505,8 @@ def boxOf (m : Model) : Option String := match m.lst with | .box a => some a | _
 def swipes : List String := ["snooze", "done", "toread", "keep", "expire", "nothing", "bulk"]
 /-- What unsubscribing also does, in the order Settings offers it (UNS-08). -/
 def afterLeaves : List String := ["done", "expire", "ask"]
+/-- How long a sent message can be taken back, in seconds, as Settings offers it (SEND-10). -/
+def undoTimes : List Nat := [5, 8, 10, 20, 30]
 def expiries : List Nat := [30, 60, 90, 180, 365]
 
 def step (msg : Msg) (m : Model) : Step :=
@@ -724,7 +726,7 @@ def step (msg : Msg) (m : Model) : Step :=
       else ({ m with ask := .none, busy := "Finding what expired", error := "" }, [.everyId m.gen .expired "restore"])
     | _ => (m, [])
   | .findAll .. | .findFrom _ | .findLists _ | .findWider | .findInclude _ | .findSender .. | .findGo _ | .findClose
-  | .groupInbox | .groupDone _ | .groupLeave _ | .bySenderMode _ | .regroup | .boxAll _ | .findResults | .lookWindow | .findMoreSenders | .lookAll | .findFromNow _ => findStep msg m
+  | .groupInbox | .groupDone _ | .groupLeave _ | .bySenderMode _ | .regroup | .boxAll _ | .findResults | .lookWindow | .findMoreSenders | .lookAll | .findFromNow _ | .findBlock _ => findStep msg m
   | .rulesPage | .showRuled _ | .moreRuled | .returnRuleAsk .. | .removeRuleAsk .. | .ruleSure | .listPageOf _ | .writeAgain _ | .leaveThen _ => ruleStep msg m
   | .pick _ | .pickTo _ | .pickAll | .pickFromHere | .pickFrom _ | .letGo | .selectMode | .pickedDone | .pickedUndone | .pickedRestore | .pickedExpire | .pickedLeave
   | .pickedEverything => chooseStep msg m
@@ -741,6 +743,10 @@ def step (msg : Msg) (m : Model) : Step :=
   | .afterLeave i => idle <| match afterLeaves[i]? with
     | some s => ({ m with busy := "Saving" }, [.setPref m.gen (Json.mkObj [("afterLeave", s)])])
     | none => (m, [])
+  | .undoFor i => idle <| match undoTimes[i]? with
+    | some n => ({ m with busy := "Saving" }, [.setPref m.gen (Json.mkObj [("undoSeconds", n)])])
+    | none => (m, [])
+  | .sendDone on => idle ({ m with busy := "Saving" }, [.setPref m.gen (Json.mkObj [("sendDone", on)])])
   | .gmailTrash on => idle ({ m with busy := "Saving" }, [.setPref m.gen (Json.mkObj [("gmailTrash", on)])])
   | .expireAsk ids => ({ m with ask := .expire ids }, [])
   | .asText => ({ m with asText := !m.asText }, [])

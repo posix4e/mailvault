@@ -118,6 +118,10 @@ def main : IO UInt32 := do
   check "what is ticked in is taken, and kept mail is never expired even when ticked [BULK-03]"
     ((select .done all who now hs).ids == ["h0", "h3", "h4", "h5", "h6", "h7"] && (select .unsubscribeExpire all who now hs).ids == ["h0", "h1", "h4", "h5", "h6", "h7"] &&
       (select .unsubscribeExpire all who now hs).left.kept == 2 && (select .unsubscribeDone {} who now hs).ids == s.ids)
+  let b := select .block {} who now hs
+  check "Block moves what is live, done or not, and leaves alone what Done does; ticked in, kept mail goes too [BULK-13, BULK-03]"
+    (b.ids == ["h0", "h1", "h6"] && b.already == 1 && b.left.junk == 1 && b.left.sent == 2 && b.left.own == 1 && b.left.kept == 2 &&
+      (select .block all who now hs).ids == ["h0", "h1", "h2", "h3", "h4", "h5", "h6", "h7"])
   let dom := [row 0 "friend@shop.example" {} shop, row 1 "news@shop.example" {} shop, row 2 "friend@shop.example" {}]
   check "a contact's mail is left alone in a domain action unless ticked, never when it is their address that was chosen [BULK-03]"
     ((select .done {} who now dom).ids == ["h1", "h2"] && (select .done {} who now dom).left.contact == 1 && (select .done { contacts := true } who now dom).ids == ["h0", "h1", "h2"])

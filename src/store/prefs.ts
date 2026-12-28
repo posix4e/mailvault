@@ -23,11 +23,19 @@ export interface Prefs {
   junkAuto: boolean;
   /** What unsubscribing also does: mark the sender's mail done, which is the default, expire it, or ask (UNS-08). */
   afterLeave: AfterLeave;
+  /** How many seconds a sent message waits, during which Undo takes it back (SEND-10). Never none. */
+  undoSeconds: number;
+  /** "Send and mark done": what a reply or a forward answers is marked done once it was sent (SEND-19). Off until the owner turns it on. */
+  sendDone: boolean;
   /** The address a new message comes from; "" when none was chosen. */
   sender: string;
   /** What the import has brought besides mail, so that a second run does not bring back what was let go here. */
   broughtBefore: string[];
 }
+
+const isUndo = (v: unknown): boolean => typeof v === "number" && Number.isInteger(v) && v >= 5 && v <= 30;
+/** What is waited when nobody says otherwise. */
+const UNDO = 8;
 
 const CHECKS: Record<keyof Prefs, { name: string; ok: (v: unknown) => boolean }> = {
   expiryDays: { name: "expiry_days", ok: (v) => typeof v === "number" && Number.isInteger(v) && v >= FEWEST && v <= MOST },
@@ -39,6 +47,8 @@ const CHECKS: Record<keyof Prefs, { name: string; ok: (v: unknown) => boolean }>
   junkCheck: { name: "junk_check", ok: (v) => typeof v === "boolean" },
   junkAuto: { name: "junk_auto", ok: (v) => typeof v === "boolean" },
   afterLeave: { name: "after_leave", ok: (v) => AFTER_LEAVE.includes(v as AfterLeave) },
+  undoSeconds: { name: "undo_seconds", ok: isUndo },
+  sendDone: { name: "send_done", ok: (v) => typeof v === "boolean" },
   broughtBefore: { name: "brought", ok: (v) => Array.isArray(v) && v.length <= 5000 && v.every((x) => typeof x === "string" && x.length <= 300) },
   sender: { name: "sender", ok: (v) => v === "" || (typeof v === "string" && v.length <= 254 && /^[^\s@<>,;"]+@[^\s@<>,;"]+$/.test(v)) },
 };
@@ -48,7 +58,7 @@ export async function readPrefs(db: D1Database): Promise<Prefs> {
   const { results } = await db.prepare("SELECT name, value FROM prefs").all<{ name: string; value: string }>();
   const v = new Map(results.map((r) => [r.name, r.value]));
   const swipe = (name: string, first: Swipe): Swipe => (SWIPES.includes(v.get(name) as Swipe) ? (v.get(name) as Swipe) : first);
-  return { expiryDays: await days(db), swipeLeft: swipe("swipe_left", "snooze"), swipeRight: swipe("swipe_right", "done"), gmailArchive: v.get("gmail_archive") === "true", gmailArrive: v.get("gmail_arrive") === "true", gmailTrash: v.get("gmail_trash") === "true", junkCheck: v.get("junk_check") !== "false", junkAuto: v.get("junk_auto") !== "false", afterLeave: AFTER_LEAVE.includes(v.get("after_leave") as AfterLeave) ? (v.get("after_leave") as AfterLeave) : "done", sender: v.get("sender") ?? "", broughtBefore: JSON.parse(v.get("brought") ?? "[]") as string[] };
+  return { expiryDays: await days(db), swipeLeft: swipe("swipe_left", "snooze"), swipeRight: swipe("swipe_right", "done"), gmailArchive: v.get("gmail_archive") === "true", gmailArrive: v.get("gmail_arrive") === "true", gmailTrash: v.get("gmail_trash") === "true", junkCheck: v.get("junk_check") !== "false", junkAuto: v.get("junk_auto") !== "false", afterLeave: AFTER_LEAVE.includes(v.get("after_leave") as AfterLeave) ? (v.get("after_leave") as AfterLeave) : "done", undoSeconds: isUndo(Number(v.get("undo_seconds"))) ? Number(v.get("undo_seconds")) : UNDO, sendDone: v.get("send_done") === "true", sender: v.get("sender") ?? "", broughtBefore: JSON.parse(v.get("brought") ?? "[]") as string[] };
 }
 
 /** Settings sent together are kept all or none (SET-04). A new number of days is for mail still to come. */

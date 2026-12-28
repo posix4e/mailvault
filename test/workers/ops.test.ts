@@ -311,6 +311,21 @@ describe("what a bulk action leaves alone", () => {
     expect((await Promise.all(all().map(marks))).map((m) => m.state)).toEqual(["live", "live", "live", "live", "live"]);
   });
 
+  it("Junk with spare moves only what is none of them, done or not, and Undo brings back that alone [BULK-13, BULK-03]", async () => {
+    const f = (await arrive({ id: "f@x" })).id;
+    await run({ act: "done", ids: [f] });
+    const before = await Promise.all([...all(), f].map(marks));
+    const id = op();
+    const got = await run({ act: "junk", ids: [...all(), f], as: "spam", spare: [...spare] }, phone, T0 + 1, id);
+    expect(sorted(got)).toEqual([e, f].sort());
+    expect(whyOf(got)).toEqual({ [a]: "spared", [b]: "spared", [c]: "spared", [d]: "spared" });
+    expect((await Promise.all([e, f, a].map(item))).map((m) => m.junk ?? null)).toEqual(["spam", "spam", null]);
+    expect(sorted(await run({ act: "undo", of: id }, phone, T0 + 2))).toEqual([e, f].sort());
+    expect(await Promise.all([...all(), f].map(marks))).toEqual(before);
+    // without spare all of them go, as before
+    expect(sorted(await run({ act: "junk", ids: all(), as: "spam" }, phone, T0 + 3))).toEqual(all().sort());
+  });
+
   it("without spare, Done and Expire take all, as before, for the builds that do not send it [BULK-03]", async () => {
     expect(sorted(await run({ act: "done", ids: all() }))).toEqual(all().sort());
     expect(sorted(await run({ act: "expire", ids: all() }))).toEqual(all().sort());
@@ -321,6 +336,7 @@ describe("what a bulk action leaves alone", () => {
     for (const s of [["kept", "starred"], "kept", [1], null, {}]) {
       expect(readAct({ act: "done", ids: [id], spare: s }, T0)).toBeNull();
       expect(readAct({ act: "expire", ids: [id], spare: s }, T0)).toBeNull();
+      expect(readAct({ act: "junk", ids: [id], as: "spam", spare: s }, T0)).toBeNull();
     }
     expect(readAct({ act: "expire", ids: [id], spare: ["boxed", "kept", "kept"] }, T0)).toEqual({ act: "expire", ids: [id], spare: ["kept", "boxed"] });
     expect(readAct({ act: "done", ids: [id] }, T0)).toEqual({ act: "done", ids: [id] });

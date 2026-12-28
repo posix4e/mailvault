@@ -90,7 +90,7 @@ def run (d : Dev) (c : Cmd) (bad : Bool) : Sim Dev := do
   | .toss ps => return { d with disk := d.disk.filter fun q => !ps.any (·.id == q.id) }
   | .keepDropped ds => return { d with dropped := ds }
   | .settle id n => return tell d (.host (.settled id n))
-  | .leave s => return tell d (.host (.due s))
+  | .leave s _ => return tell d (.host (.due s))
   | .again g n _ => return tell d (.host (.again g n))
   | .drafts g => answer "drafts" fun v => (v, .ok (.drafts g v.list))
   | .post g p => answer "post" fun v => let (v, r) := v.save p.id p.version p.draft; (v, r.map (.posted g p.id p.edits))
