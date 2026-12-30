@@ -188,24 +188,24 @@ def bySenderView (m : Model) : H :=
       let shown := gs.toList.take 200
       .list [ .section "" (if soFar then
             s!"{plural gs.size "sender" "senders"} so far, the most first. " ++
-              (if inboxCounting then WAIT_INBOX else "Counting stopped: pull down to count the whole Inbox.")
+              (if inboxCounting then WAIT_INBOX else s!"Counting stopped: {pullWords m} to count the whole Inbox.")
           else s!"{plural gs.size "sender" "senders"}, the most first. Press long on one for Done all and Unsubscribe." ++
             if m.groupedPart then s!" Only the newest {num Vault.Bulk.LIMIT} of the Inbox were looked through: everything from a sender finds all of theirs." else "")
         (shown.map row ++ more gs.size shown.length) ]
   let allCounting := !m.allGrouping.isEmpty
   let all : H := match m.allSenders with
-    | none => if m.allGrouping.isEmpty then .empty "Not grouped yet" "person.2" "Pull down to group all mail by sender." [] else .spacer
+    | none => if m.allGrouping.isEmpty then .empty "Not grouped yet" "person.2" (if m.idiom == "mac" then "Click Refresh to group all mail by sender." else "Pull down to group all mail by sender.") [] else .spacer
     | some gs =>
       if gs.isEmpty && m.allSendersSoFar && allCounting then .spacer else
       if gs.isEmpty && !m.allSendersSoFar then .empty "Nothing to group" "tray" "There is no mail outside Junk, Recently expired and Sent." [] else
       let shown := gs.toList.take 200
       .list [ .section "" (if m.allSendersSoFar then
             s!"{plural gs.size "sender" "senders"} so far, the most first. A tap shows everything from one, all of it looked through." ++
-              (if allCounting then "" else " Counting stopped: pull down to count all mail again.")
+              (if allCounting then "" else s!" Counting stopped: {pullWords m} to count all mail again.")
           else s!"{plural gs.size "sender" "senders"}, the most first. A tap shows everything from one, to mark it done, unsubscribe or make a rule.")
         (shown.map allRow ++ more gs.size shown.length) ]
   .screen "By sender" (some (.page .none))
-    ([ .col ([ .identified "by-sender-mode" (.picker "Group" BY_SENDER (if m.bySenderAll then 1 else 0) (fun i => .bySenderMode (i == 1))) ] ++
+    ((match refreshButton m (if m.bySenderAll then allCounting else inboxCounting) .regroup with | [] => [] | b => [ .toolbar b ]) ++ [ .col ([ .identified "by-sender-mode" (.picker "Group" BY_SENDER (if m.bySenderAll then 1 else 0) (fun i => .bySenderMode (i == 1))) ] ++
         when' (m.bySenderAll && m.allSenders.isSome && m.allSendersPart && !m.allSendersSoFar) (quiet (.text s!"From the newest {num Vault.Bulk.LIMIT} messages, apart from Junk, expired and Sent." .footnote)) ++
         -- grouping all mail is shown here alone, and the Inbox's grouping only with the Inbox chosen
         when' (m.bySenderAll && !m.allGrouping.isEmpty) (.progress m.allGrouping) ++

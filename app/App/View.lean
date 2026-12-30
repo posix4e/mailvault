@@ -137,7 +137,7 @@ def askView (m : Model) : H :=
   | .toJunk .. | .block _ | .box .. | .leaveList _ | .leaveAll | .afterLeave .. | .returnRule .. | .removeRule .. => sortAlert m
   | .sweep n toread =>
     let stay := if toread == 0 then "" else s!" {plural toread "message" "messages"} to read {if toread == 1 then "stays" else "stay"}."
-    if n == 0 then .alert "Nothing to mark done" s!"There is nothing here that Done all would take.{stay}" [.button "OK" .plain (some .dismiss)] else
+    if n == 0 then .alert "Nothing to mark done" s!"There is nothing here that Done all would take.{stay}" [.button "OK" .cancel (some .dismiss)] else
     .alert s!"Mark {n} done?" s!"They leave {match m.lst with | .box a => s!"the box of {a}" | _ => "the Inbox"} on every device. Undo brings them back.{stay}" [.button "Mark done" .primary (some .sweep), cancel]
   | .signOut =>
     let drafts := (m.papers.filter Paper.dirty).length
@@ -272,7 +272,7 @@ def pickedBar (m : Model) : List H :=
       (match m.anchor with
         | some a => [ sym "arrow.down.to.line" (.identified "chosen-from-here" (.button "Select all from here" .plain (some (.pickFrom a)))) ]
         | none => []) ++
-      -- Escape is the text's while a message is written beside the list
+      -- while a message is written beside the list Escape is the editor's Back first (QCK-06)
       [ sym "xmark" (Html.keys (if m.editing.isNone then ["escape"] else []) (.identified "let-go" (.button "Let go" .plain (some .letGo)))) ]) (placement := .bottom) ]
 
 /-- ⌘K's bar: a field that has the keyboard as it opens, and what it finds, filtered as it is typed. Up, down and Return
@@ -310,6 +310,12 @@ def resultsBar (m : Model) (l : Look) : List H :=
     some' (!l.asked.isEmpty && !l.running && !l.whole && !l.ids.isEmpty && bulkable m.zone l.asked)
       (.identified "look-all" (.button "Look through all mail, to act on all of it" .plain (some .lookAll)))
 
+/-- Closes the message open beside a list or a search, with Escape (QCK-06). Not while something is written
+there: Escape is then the editor's Back, which keeps the draft. -/
+def closeOpen (m : Model) : List H :=
+  some' (wide m && m.open'.isSome && m.picked.isEmpty && m.editing.isNone)
+    (sym "xmark" (Html.key "escape" (.identified "close-message" (.button "Close message" .plain (some .close)))))
+
 def findView (m : Model) (l : Look) (root : Bool) : H :=
   -- what left the lists since it was found is not shown (SRCH-09); however many were found, a hundred more at a time are
   -- drawn, and no more are looked at than that
@@ -342,7 +348,7 @@ def findView (m : Model) (l : Look) (root : Bool) : H :=
         some' (!l.asked.isEmpty && !l.running && !l.whole) (.identified "look-further" (.button "Look further back" .plain (some .findMore)))) ],
        snoozeSheet m, keepSheet m, if m.open'.isNone || wide m then askView m else .spacer,
        if m.open'.isNone || wide m then findingSheet m else .spacer, commandSheet m,
-       .toolbar (some' (wide m) (sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command)))))) ])
+       .toolbar (closeOpen m ++ some' (wide m) (sym "command" (Html.key "cmd+k" (.identified "commands" (.button "Commands" .plain (some .command)))))) ])
     (largeTitle := false) (depth := if root then 1 else 0)
 
 def listView (m : Model) (root : Bool) : H :=
@@ -353,9 +359,8 @@ def listView (m : Model) (root : Bool) : H :=
   -- j and k beside the arrows, Return opens the first when none is open, Escape closes the one that is (QCK-01)
   let arrows : List H := some' (wide m) (.toolbar ([ arrow false "chevron.up" "up" "previous" "Previous message" (letters m ["k"]),
       arrow true "chevron.down" "down" "next" "Next message" (letters m ["j"] ++ if m.open'.isNone then ["return"] else []) ] ++
-      -- not while a reply is written beside the list: Escape there is the text's
-      some' (m.open'.isSome && m.picked.isEmpty && m.editing.isNone) (sym "xmark" (Html.key "escape" (.identified "close-message" (.button "Close message" .plain (some .close)))))) (placement := .leading))
-  let trailing : List H := [ .toolbar <|
+      closeOpen m) (placement := .leading))
+  let trailing : List H := [ .toolbar <| refreshButton m (m.syncing || m.fetching) .refresh ++
     some' m.cutNow.isSome (sym "checklist.checked" (.identified "done-all" (.button "Done all…" .plain (if idle m && !m.shown.isEmpty then some .cutAll else none)))) ++
     some' (inbox || (boxOf m).isSome) (sym "checklist.checked" (.identified "done-all" (.button "Done all" .plain (if idle m && m.count m.lst > 0 then some .sweepAsk else none)))) ++
     some' (m.lst == .expiring && !m.shown.isEmpty) (sym "tray.full" (.identified "keep-all" (.button "Keep all" .plain (some (.keep (m.shown.toList.map (·.1.id))))))) ++

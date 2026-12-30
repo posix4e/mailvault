@@ -194,10 +194,28 @@ def screenTests : T Unit := do
   let (w, _) := play o [.write]
   check "while a message is written ⌘A and ⇧⌘A are not keys either [QCK-02, QCK-03]" (!says w "\"cmd+a\"" && !says w "\"cmd+shift+a\"")
   let (r, _) := play o [.answer false]
-  check "while a reply is written beside the list Escape is the text's, not Close message's [QCK-02]"
+  check "while a reply is written beside the list Escape is the editor's Back, not Close message's [QCK-06]"
     (r.editing.isSome && says o "close-message" && !says r "close-message")
   let (rp, _) := play r [.pick (hexId 3)]
-  check "nor Let go's [QCK-02, QCK-03]" (says rp "let-go" && !says rp "\"escape\"")
+  check "nor Let go's [QCK-03, QCK-06]" (says rp "let-go" && !says rp "\"escape\"")
+  let (rb, _) := play r [.type .text "Not finished", .put]
+  check "that Back keeps what was written as a draft, with the message still open, and then Escape closes the message [QCK-06]"
+    (rb.editing.isNone && rb.papers.length == 1 && rb.open' == o.open' && says rb "close-message" && says rb "\"key\":\"escape\"")
+  let (so2, _) := play { asked with look := asked.look.map ({ · with ids := #[hexId 2] }) } [.select (hexId 2)]
+  check "a message opened from Search has Close message with Escape, and Search stays [QCK-06]"
+    (so2.look.isSome && so2.open' == some (hexId 2) && says so2 "close-message" && says so2 "\"key\":\"escape\"")
+  let (sc, _) := play so2 [.close]
+  check "with it closed Escape is Search's Back [QCK-06]" (sc.look.isSome && sc.open'.isNone && !says sc "\"escape\"")
+  let (sw, _) := play { o with lst := .inbox } [.host (.acked o.gen "" [] 0 "")]
+  check "a question that can only be read has a button Escape answers [QCK-06]"
+    (says { sw with ask := .sweep 0 0 } "\"role\":\"cancel\"")
+  let mac := { o with idiom := "mac", syncing := false, fetching := false, net := .ok }
+  check "a Mac's list, drafts and By sender have Refresh to click; an iPad and a phone, whose lists are pulled, do not [LST-06]"
+    (says mac "\"refresh\"" && says { mac with atDrafts := true } "\"refresh\"" && says { mac with page := .bySender } "\"refresh\""
+      && !says { mac with idiom := "pad" } "\"refresh\"" && !says { mac with idiom := "phone", open' := none } "\"refresh\"")
+  let (mr, cr) := play mac [.refresh]
+  check "clicked, it fetches the mail, and cannot be clicked again until that has ended [LST-06]"
+    (mr.syncing && cr.any (fun x => match x with | .sync .. => true | _ => false) && (play mr [.refresh]).2.isEmpty)
   let (c, _) := play o [.command]
   check "in ⌘K's bar only up, down and Return reach the list over its field [QCK-02, QCK-04]"
     (says c "\"key\":\"up\",\"keys\":[],\"menu\":false,\"mono\":false,\"overField\":true" && says c "\"key\":\"down\",\"keys\":[],\"menu\":false,\"mono\":false,\"overField\":true" && says c "\"key\":\"return\",\"keys\":[],\"menu\":false,\"mono\":false,\"overField\":true")

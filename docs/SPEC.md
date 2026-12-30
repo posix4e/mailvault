@@ -160,7 +160,7 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   time today, a date before. Marks show an attachment, an invitation, "to read", a spam label, and expiry
   within 7 days.
 - **LST-06** `p3` New mail appears by itself while the app is running, within a minute, and when the list
-  is pulled. On a Mac that holds with its window closed too. The list keeps its place through syncs,
+  is pulled or, on a Mac, its Refresh is clicked. On a Mac that holds with its window closed too. The list keeps its place through syncs,
   actions and opened messages.
 - **LST-07** `p3` Every message in the vault can be found in its list and opened on every connected
   device, and one deleted from the vault leaves each device when it next connects. This holds after any
@@ -301,6 +301,9 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - **QCK-04** `p9` On an iPad or a Mac, ⌘K finds any action or place by its name. A sender, list or query typed there
   opens the "Everything from…" preview, and never acts on it directly.
 - **QCK-05** `p9` The chosen row stays in view as the choice moves.
+- **QCK-06** `p9` With a keyboard, Esc always goes one step back, also while a field is typed in: it closes the sheet or the
+  question that is up, else what is being written, which stays a draft, else it lets go of the choice, else it closes the
+  open message, else Search or the page that is open. It never sends, discards or marks anything.
 
 ## SPL: splits
 

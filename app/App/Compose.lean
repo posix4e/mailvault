@@ -113,10 +113,18 @@ def undoBar (m : Model) : List H :=
     | none => []
   if one.isEmpty && many.isEmpty then [] else [ .toolbar (many ++ one) (placement := .bottom) ]
 
+/-- A Mac's Refresh, in the bar: a mouse cannot pull a list down (LST-06). ⇧⌘N, the list's own key, does the same. It
+cannot be clicked while a fetch runs, which says that one does. -/
+def refreshButton (m : Model) (running : Bool) (does : Msg) : List H :=
+  when' (m.idiom == "mac") (Html.symbol "arrow.clockwise" (.identified "refresh" (.button "Refresh" .plain (if running then none else some does))))
+
+/-- What brings a list up to date on this device, in words. -/
+def pullWords (m : Model) : String := if m.idiom == "mac" then "click Refresh" else "pull down"
+
 def draftsView (m : Model) (root : Bool) : H :=
   let ps := (m.papers.toArray.qsort fun a b => a.changed > b.changed).toList
   .screen "Drafts" (if root then some (.goTo .inbox) else none)
-    ([ .toolbar [ Html.symbol "square.and.pencil" (Html.keys (if m.letters then ["c"] else []) (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write))))) ],
+    ([ .toolbar <| refreshButton m (m.syncing || m.fetching) .refresh ++ [ Html.symbol "square.and.pencil" (Html.keys (if m.letters then ["c"] else []) (Html.key "cmd+n" (.identified "write" (.button "New message" .plain (some .write))))) ],
       .col ([ doneText m ] ++ when' (!m.error.isEmpty) (.identified "error" (Html.tone .negative (.text m.error .footnote)))) ] ++ undoBar m ++
     [ if ps.isEmpty then .empty "No drafts" "square.and.pencil" "What you write is kept here until you send or discard it." []
       else .list [ .section "" "" (ps.map fun p => Html.chosen (!root && (m.editing.map (·.1)) == some p.id) (paperView m p)) ],
