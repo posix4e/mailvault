@@ -153,11 +153,21 @@ def escaping (start : IO System) : Journey :=
   where
     let mail ← start
 
-    step "Escape closes ⌘K's bar while its field is typed in, and the open message: 'No message chosen' [QCK-06]" do
+    -- This step is also here for the test's keyboard. On an iOS 26.5 simulator, after an earlier journey in the same
+    -- run, the first key XCTest types into the relaunched app loses its modifier: ⌘K would arrive as a plain k and
+    -- choose the message above. So a key that does nothing either way goes first: alt+escape is bound to nothing, and
+    -- without its alt it is the Escape this step is about.
+    step "With nothing open, Escape does nothing: the list still says '15 messages' beside 'No message chosen' [QCK-06]" do
       mail.openOn { new := true }
       unlock mail
       reads "15 messages" 90
       settled 60
+      pressKey "escape"
+      pressKey "alt+escape"
+      reads "No message chosen" 20
+      see "15 messages"
+
+    step "Escape closes ⌘K's bar while its field is typed in, and the open message: 'No message chosen' [QCK-06]" do
       click (exactly INVOICE)
       reads "Invoice attached. Net 30." 60
       pressKey "cmd+k"
