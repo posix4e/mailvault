@@ -170,9 +170,9 @@ def escaping (start : IO System) : Journey :=
       pressKey "escape"
       reads "No message chosen" 20
       see "No message chosen"
-      checkpoint "01-closed" "Beside the list it says 'No message chosen'"
+      checkpoint "11-esc-closed" "Beside the list it says 'No message chosen'"
 
-    step "Also after a click in the message's own text [QCK-06]" do
+    step "Also after a click in the message's own text, Escape closes it: 'No message chosen' [QCK-06]" do
       click (exactly INVOICE)
       reads "Invoice attached. Net 30." 60
       click (exactly "Invoice attached. Net 30.")
@@ -201,7 +201,7 @@ def escaping (start : IO System) : Journey :=
       pressKey "escape"
       reads "No message chosen" 20
       waitFor (Find.field "Search mail") 10
-      checkpoint "02-search" "Search is still there, and beside it 'No message chosen'"
+      checkpoint "12-esc-search" "Search is still there, and beside it 'No message chosen'"
       click (Find.field "Search mail")
       pressKey "escape"
       seeNo (Find.field "Search mail")
@@ -225,11 +225,11 @@ def escaping (start : IO System) : Journey :=
       titled "Devices and assistants" 20
       pressKey "escape"
       titled "Settings" 20
-      checkpoint "03-settings" "The screen is 'Settings'"
+      checkpoint "13-esc-settings" "The screen is 'Settings'"
       pressKey "escape"
       reads "15 messages" 20
       see "15 messages"
-      checkpoint "04-list" "The list says '15 messages'"
+      checkpoint "14-esc-list" "The list says '15 messages'"
 
     step "While 'Not finished' is typed in a reply, Escape puts it away, the message stays, and 'Drafts' has it: 'Not finished' [QCK-06]" do
       click (exactly INVOICE)
@@ -248,7 +248,7 @@ def escaping (start : IO System) : Journey :=
       titled "Drafts" 20
       reads "Not finished" 20
       see "Not finished"
-      checkpoint "05-draft" "'Drafts' lists 'Not finished'"
+      checkpoint "15-esc-draft" "'Drafts' lists 'Not finished'"
 
 /-- On a phone: Select, three rows tapped, Done, and one Undo. -/
 def choosing (start : IO System) : Journey :=
