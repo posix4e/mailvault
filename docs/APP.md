@@ -159,7 +159,7 @@ Parts of the Inbox, in Mailboxes and the sidebar and by name in ⌘K (`app/App/S
 
 ## The Mac's build
 
-The same app as Mac Catalyst, for both kinds of Mac, in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its
+The same app as Mac Catalyst, for Apple silicon Macs (the toolchain has no libraries for Intel ones), in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its
 files are in `~/Library/Containers/com.example.mailvault/Data`, its device key in the Keychain under a service of its own.
 
 **Keys.** The menu "Actions" lists those of what is on the screen. The same keys work on an iPad with a keyboard. A
