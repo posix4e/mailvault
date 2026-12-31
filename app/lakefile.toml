@@ -2,11 +2,11 @@
 name = "app"
 defaultTargets = ["App"]
 
-# LeanNative main (#182): Lean++ v4.38.0-lnpp.4, lean-silicon v0.2.4, zero-copy/unboxed UIKit & wire codecs, arm64-only Mac Catalyst.
+# LeanNative main (#183, a Mac release for Apple silicon alone, on #182): Lean++ v4.38.0-lnpp.4, lean-silicon v0.2.4, zero-copy/unboxed UIKit & wire codecs, arm64-only Mac Catalyst.
 [[require]]
 name = "leannative"
 git = "https://github.com/LeanNative/leannative.git"
-rev = "637a508c83aec5ff2887129a4278c69ef79c572d"
+rev = "831f5cb0bcce9317a70c3d186a0df3d87c87672f"
 subDir = "framework/lean"
 
 [[require]]

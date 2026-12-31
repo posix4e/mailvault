@@ -159,7 +159,7 @@ Parts of the Inbox, in Mailboxes and the sidebar and by name in ⌘K (`app/App/S
 
 ## The Mac's build
 
-The same app as Mac Catalyst, for both kinds of Mac, in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its
+The same app as Mac Catalyst, for Apple silicon Macs (the toolchain has no libraries for Intel ones), in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its
 files are in `~/Library/Containers/com.example.mailvault/Data`, its device key in the Keychain under a service of its own.
 
 **Keys.** The menu "Actions" lists those of what is on the screen. The same keys work on an iPad with a keyboard. A
@@ -175,8 +175,8 @@ is the field's while one is typed in, so a letter typed into Search or a draft n
 | ⇧⌘K | Keep, Not kept | | ⌘⌫, # | Expire now (asks first) |
 | u | Everything from this sender… | | x | Choose the open message, or let it go |
 | ⌘A | Choose every row shown | | ⇧⌘A | Select all from here |
-| Return | Open the first message, when none is | | Esc | Let go of the choice, else close the message |
-| ⌘Z, z | Undo (z: Undo all when there is no other) | | ⇧⌘N | Fetch the mail |
+| Return | Open the first message, when none is | | Esc | One step back, always (below) |
+| ⌘Z, z | Undo (z: Undo all when there is no other) | | ⇧⌘N | Fetch the mail (Refresh in the bar does too) |
 | ⌥⌘P | As text, or formatted | | ⌥⌘I | Images from the web |
 | ⌘S | Save the first attachment | | ⌥⌘S | The whole message as a file |
 | ⌘N, c | New message | | ⌘F, / | Search |
@@ -189,6 +189,11 @@ is the field's while one is typed in, so a letter typed into Search or a draft n
 a field being typed in would otherwise lose its own ⌘A. With rows chosen, e, # and u are the chosen rows' bar's: it comes
 first in the window, so its key is taken before the message's.
 
+**Esc** (QCK-06) closes what is on top, one step at a time: a sheet, a question (as its Cancel), what is being written (the
+draft is kept, as Back does), the choice, the open message, then Search or a page of Settings. A sheet's, a question's and
+Back's are LeanNative's own, over a field being typed in too, but for a word an input method is composing; the choice's and
+the open message's are the buttons "Let go" and "Close message". At a list with nothing open it does nothing.
+
 **Choosing several** (`picked`, QCK-03). A ⌘-click or x chooses a row or lets it go, a ⇧-click chooses the rows from the
 last chosen to it, ⌘A every row shown, and "Select all from here" (⇧⌘A, a row's menu, or the chosen rows' bar from the
 last one chosen) that row and every row below it: pure ranges over the rows the list draws (`Model.drawn`, its first
@@ -199,7 +204,7 @@ says "chosen". ⌘K's button is on an iPad and a Mac. The bar at the bottom says
 Done (Not done in Done, Restore alone in Recently expired), Expire (asked first), "Unsubscribe from N" (the chosen senders
 that are lists) and "Everything from these senders…", one sheet over all of them. Done and Expire go as one action on many
 (`startBulk`), so one Undo takes all of it back (BULK-04); one that changes none of them says so and keeps them chosen. Esc
-lets go (not while a message is written beside the list), as do another list, Search and Drafts. Search's results are not
+lets go (while a message is written beside the list, once that is put away), as do another list, Search and Drafts. Search's results are not
 chosen this way: the bar under a whole search acts on all of them (BULK-08).
 
 **⌘K** (`app/App/Command.lean`, QCK-04). A sheet whose field takes the keyboard as it opens (`Html.autofocus`), with

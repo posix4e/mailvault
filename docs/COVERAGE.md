@@ -3,18 +3,18 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-176 of 208 entries are cited.
+178 of 209 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
 | 2 | 33 | 28 | no |
-| 3 | 52 | 46 | no |
+| 3 | 52 | 47 | no |
 | 4 | 29 | 24 | no |
 | 5 | 50 | 43 | no |
 | 6 | 5 | 0 | no |
 | 7 | 1 | 0 | no |
 | 8 | 3 | 0 | no |
-| 9 | 35 | 35 | no |
+| 9 | 36 | 36 | no |
 
 ## SEAL
 
@@ -62,7 +62,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | LST-03 | 3 | `app-tests/Core.lean` |
 | LST-04 | 3 | `app-tests/Core.lean`, `app/Journeys/Day.lean` |
 | LST-05 | 3 | `app-tests/Core.lean` |
-| LST-06 | 3 | none |
+| LST-06 | 3 | `app-tests/QuickTest.lean` |
 | LST-07 | 3 | `app-tests/Core.lean` |
 | LST-08 | 3 | `app-tests/Core.lean` |
 | LST-09 | 3 | `app/Journeys/Edges.lean` |
@@ -333,6 +333,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | QCK-03 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
 | QCK-04 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
 | QCK-05 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+| QCK-06 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
 
 ## SPL
 

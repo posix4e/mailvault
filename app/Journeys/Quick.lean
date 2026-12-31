@@ -43,7 +43,7 @@ def quick (start : IO System) : Journey :=
 
     step "Typed into Search, 'exit#' stays in the field and nothing is done: the list still says '14 messages' [QCK-02]" do
       pressKey "/"
-      waitFor (.field "Search mail") 20
+      waitFor (Find.field "Search mail") 20
       click (Find.field "Search mail")
       pressKey "e"
       pressKey "x"
@@ -57,7 +57,7 @@ def quick (start : IO System) : Journey :=
 
     step "Typed into a draft's 'Subject', 'exit#' stays there, and the list still says '14 messages' [QCK-02]" do
       pressKey "c"
-      waitFor (.field "Subject") 20
+      waitFor (Find.field "Subject") 20
       click (Find.field "Subject")
       pressKey "e"
       pressKey "x"
@@ -100,7 +100,7 @@ def quick (start : IO System) : Journey :=
 
     step "⌘K and 'from:maya@nordic-press.example' open 'Everything from maya@nordic-press.example', which finds '2 found from 1 address' and does nothing yet [QCK-04]" do
       pressKey "cmd+k"
-      waitFor (.field "Command") 20
+      waitFor (Find.field "Command") 20
       -- typed on the keyboard, into the field that took it as the bar opened
       for c in "from:maya@nordic-press.example".toList do pressKey (String.singleton c)
       holds "Command" "from:maya@nordic-press.example"
@@ -116,7 +116,7 @@ def quick (start : IO System) : Journey :=
 
     step "In ⌘K's list, the line chosen with the down key stays in view, down to 'Devices and assistants' [QCK-05]" do
       pressKey "cmd+k"
-      waitFor (.field "Command") 20
+      waitFor (Find.field "Command") 20
       offers "Devices and assistants" 10
       for _ in [0:40] do pressKey "down"
       inView "Devices and assistants"
@@ -144,6 +144,121 @@ def quick (start : IO System) : Journey :=
       checkpoint "10-last-in-view" "The rows say 'chosen', and 'Proof pages for the autumn catalogue' is open with its row in view"
       click "Let go"
       gone "14 chosen" 10
+
+/-- Escape, pressed on the keyboard at every depth: each press goes one step back, and none does anything to the mail. -/
+def escaping (start : IO System) : Journey :=
+  journey "Escape goes back"
+    "On an iPad with a keyboard, Alex presses Escape in ⌘K's bar, on an open message, on a chosen one, in Search and on a message found there, in a reply being written, in a question, and in Settings' pages. Each press goes one step back, and nothing is done to any mail."
+    (slug := "escaping")
+  where
+    let mail ← start
+
+    -- This step is also here for the test's keyboard. On an iOS 26.5 simulator, after an earlier journey in the same
+    -- run, the first key XCTest types into the relaunched app loses its modifier: ⌘K would arrive as a plain k and
+    -- choose the message above. So a key that does nothing either way goes first: alt+escape is bound to nothing, and
+    -- without its alt it is the Escape this step is about.
+    step "With nothing open, Escape does nothing: the list still says '15 messages' beside 'No message chosen' [QCK-06]" do
+      mail.openOn { new := true }
+      unlock mail
+      reads "15 messages" 90
+      settled 60
+      pressKey "escape"
+      pressKey "alt+escape"
+      reads "No message chosen" 20
+      see "15 messages"
+
+    step "Escape closes ⌘K's bar while its field is typed in, and the open message: 'No message chosen' [QCK-06]" do
+      click (exactly INVOICE)
+      reads "Invoice attached. Net 30." 60
+      pressKey "cmd+k"
+      waitFor (Find.field "Command") 20
+      pressKey "g"
+      holds "Command" "g"
+      pressKey "escape"
+      seeNo (Find.field "Command")
+      reads "Invoice attached. Net 30."
+      pressKey "escape"
+      reads "No message chosen" 20
+      see "No message chosen"
+      checkpoint "11-esc-closed" "Beside the list it says 'No message chosen'"
+
+    step "Also after a click in the message's own text, Escape closes it: 'No message chosen' [QCK-06]" do
+      click (exactly INVOICE)
+      reads "Invoice attached. Net 30." 60
+      click (exactly "Invoice attached. Net 30.")
+      pressKey "escape"
+      reads "No message chosen" 20
+
+    step "With a message open and chosen, the first Escape lets go of '1 chosen' and the second closes it [QCK-03, QCK-06]" do
+      pressKey "j"
+      gone "No message chosen" 20
+      pressKey "x"
+      reads "1 chosen" 10
+      pressKey "escape"
+      gone "1 chosen" 10
+      offers "Close message"
+      pressKey "escape"
+      reads "No message chosen" 20
+
+    step "In Search, Escape closes the message that was found, and then Search, back to '15 messages' [QCK-06]" do
+      pressKey "/"
+      waitFor (Find.field "Search mail") 20
+      click (Find.field "Search mail")
+      enter "invoice" into "Search mail"
+      pressKey "return"
+      click (exactly INVOICE)
+      reads "Invoice attached. Net 30." 60
+      pressKey "escape"
+      reads "No message chosen" 20
+      waitFor (Find.field "Search mail") 10
+      checkpoint "12-esc-search" "Search is still there, and beside it 'No message chosen'"
+      click (Find.field "Search mail")
+      pressKey "escape"
+      seeNo (Find.field "Search mail")
+      reads "15 messages" 20
+
+    step "Asked 'Expire this message now?', Escape is Cancel: '15 messages' stays [QCK-06]" do
+      click (exactly INVOICE)
+      reads "Invoice attached. Net 30." 60
+      pressKey "#"
+      see "Expire this message now?"
+      pressKey "escape"
+      seeNo "Expire this message now?"
+      reads "15 messages"
+      reads "Invoice attached. Net 30."
+
+    step "From 'Devices and assistants' Escape goes to 'Settings', and from there to '15 messages' [QCK-06]" do
+      pressKey "cmd+,"
+      titled "Settings" 20
+      findDown (.button "Devices and assistants") "Devices and assistants"
+      click "Devices and assistants"
+      titled "Devices and assistants" 20
+      pressKey "escape"
+      titled "Settings" 20
+      checkpoint "13-esc-settings" "The screen is 'Settings'"
+      pressKey "escape"
+      reads "15 messages" 20
+      see "15 messages"
+      checkpoint "14-esc-list" "The list says '15 messages'"
+
+    step "While 'Not finished' is typed in a reply, Escape puts it away, the message stays, and 'Drafts' has it: 'Not finished' [QCK-06]" do
+      click (exactly INVOICE)
+      reads "Invoice attached. Net 30." 60
+      pressKey "r"
+      waitFor (Find.field "Subject") 20
+      enter "Not finished" into "Subject"
+      pressKey "escape"
+      seeNo (Find.field "Subject")
+      reads "Invoice attached. Net 30." 20
+      pressKey "cmd+k"
+      waitFor (Find.field "Command") 20
+      for k in ["d", "r", "a", "f"] do pressKey k
+      holds "Command" "draf"
+      pressKey "return"
+      titled "Drafts" 20
+      reads "Not finished" 20
+      see "Not finished"
+      checkpoint "15-esc-draft" "'Drafts' lists 'Not finished'"
 
 /-- On a phone: Select, three rows tapped, Done, and one Undo. -/
 def choosing (start : IO System) : Journey :=
