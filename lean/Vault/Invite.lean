@@ -215,10 +215,11 @@ def tree (b : ByteArray) : Tree := Id.run do
 
 /-! ## Days -/
 
+/-- Pure fixed-width scalar date (3 scalar leaves, auto-unboxed in 1 register by `compiler.unboxScalars`). -/
 structure Day where
-  y : Int
-  m : Nat
-  d : Nat
+  y : Int32
+  m : UInt8
+  d : UInt8
   deriving Repr, BEq, Inhabited
 
 /-- Days since 1 January 1970 (Howard Hinnant's `days_from_civil`). -/
@@ -230,7 +231,7 @@ def daysFrom (y : Int) (m d : Nat) : Int :=
   let doy := (153 * mp + 2) / 5 + d - 1
   era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
 
-def Day.days (d : Day) : Int := daysFrom d.y d.m d.d
+def Day.days (d : Day) : Int := daysFrom d.y.toInt d.m.toNat d.d.toNat
 
 /-- As `civil` in app/App/Time.lean, which this library cannot import. -/
 def dayOf (days : Int) : Day :=
@@ -241,7 +242,8 @@ def dayOf (days : Int) : Day :=
   let doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
   let mp := (5 * doy + 2) / 153
   let m := if mp < 10 then mp + 3 else mp - 9
-  { y := (yoe : Int) + era * 400 + (if m ≤ 2 then 1 else 0), m, d := doy - (153 * mp + 2) / 5 + 1 }
+  let y : Int := (yoe : Int) + era * 400 + (if m ≤ 2 then 1 else 0)
+  { y := Int32.ofInt y, m := m.toUInt8, d := (doy - (153 * mp + 2) / 5 + 1).toUInt8 }
 
 /-- 0 is Sunday. -/
 def weekdayOf (days : Int) : Nat := ((days + 4).fmod 7).toNat
@@ -253,7 +255,7 @@ def monthDays (y : Int) (m : Nat) : Nat :=
 def monthNames : Array String := #["January", "February", "March", "April", "May", "June", "July", "August", "September",
   "October", "November", "December"]
 def weekdayNames : Array String := #["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-def Day.words (d : Day) : String := s!"{d.d} {monthNames[d.m - 1]!} {d.y}"
+def Day.words (d : Day) : String := s!"{d.d} {monthNames[d.m.toNat - 1]!} {d.y}"
 
 /-! ## Dates and times as written -/
 
@@ -270,23 +272,25 @@ def digitsAt (cs : Array Char) (a n : Nat) : Option Nat :=
   if a + n ≤ cs.size && (cs.extract a (a + n)).all Char.isDigit then (String.ofList (cs.extract a (a + n)).toList).toNat?
   else none
 
-/-- `YYYYMMDD`, or that with `THHMMSS` and perhaps `Z`, as numbers that make sense. Seconds may be 60, read as 59. -/
-def stamp (v : String) : Option (Day × Option (Nat × Nat × Nat × Bool)) := do
+/-- `YYYYMMDD`, or that with `THHMMSS` and perhaps `Z`, as numbers that make sense. Seconds may be 60, read as 59.
+    Returns 9 scalar leaves (`Option (Day × Option (UInt8 × UInt8 × UInt8 × Bool))`), auto-unboxed by `compiler.unboxScalars`. -/
+def stamp (v : String) : Option (Day × Option (UInt8 × UInt8 × UInt8 × Bool)) := do
   let cs := (trim v).toList.toArray
   let y ← digitsAt cs 0 4
   let m ← digitsAt cs 4 2
   let d ← digitsAt cs 6 2
   guard (1 ≤ m && m ≤ 12 && 1 ≤ d && d ≤ monthDays y m)
-  if cs.size == 8 then return ({ y, m, d }, none)
+  let day : Day := { y := Int32.ofInt (Int.ofNat y), m := m.toUInt8, d := d.toUInt8 }
+  if cs.size == 8 then return (day, none)
   guard (cs.size ≥ 13 && (cs[8]! == 'T' || cs[8]! == 't'))
   let h ← digitsAt cs 9 2
   let mi ← digitsAt cs 11 2
   let (s, rest) := match digitsAt cs 13 2 with | some s => (s, 15) | none => (0, 13)
   let z := rest < cs.size && (cs[rest]! == 'Z' || cs[rest]! == 'z')
   guard (cs.size == rest + (if z then 1 else 0) && h ≤ 23 && mi ≤ 59 && s ≤ 60)
-  return ({ y, m, d }, some (h, mi, min s 59, z))
+  return (day, some (h.toUInt8, mi.toUInt8, (min s 59).toUInt8, z))
 
-def wallMs (d : Day) (h mi s : Nat) : Int := d.days * DAY + h * HOUR + mi * MINUTE + s * SECOND
+def wallMs (d : Day) (h mi s : UInt8) : Int := d.days * DAY + h.toNat * HOUR + mi.toNat * MINUTE + s.toNat * SECOND
 
 def unquote (s : String) : String := trim (String.ofList ((trim s).toList.filter (· != '"')))
 
@@ -478,7 +482,7 @@ def zoneOf (c : Comp) : Zone :=
   { id := unquote (c.text "TZID"), parts, understood := parts.size == kids.size && parts.size > 0 }
 
 /-- When the clock changes near `year`, in UTC, with the offset after and before. -/
-def Zone.onsets (z : Zone) (year : Int) : Array (Int × Int × Int) := Id.run do
+def Zone.onsets (z : Zone) (year : Int32) : Array (Int × Int × Int) := Id.run do
   let mut out := #[]
   for o in z.parts do
     out := out.push (o.start - o.offsetFrom, o.offsetTo, o.offsetFrom)
@@ -487,11 +491,11 @@ def Zone.onsets (z : Zone) (year : Int) : Array (Int × Int × Int) := Id.run do
       let startDay := dayOf (o.start.fdiv DAY)
       let time := o.start - (o.start.fdiv DAY) * DAY
       for k in [0:3] do
-        let y := year - 1 + k
+        let y := year.toInt - 1 + k
         if let some d := r.day.dayIn y r.month then
           let w := daysFrom y r.month d * DAY + time
           let utc := w - o.offsetFrom
-          let counted := r.count.all fun c => y - startDay.y < c
+          let counted := r.count.all fun c => y - startDay.y.toInt < c
           if w > o.start && r.upTo.all (utc ≤ ·) && counted then out := out.push (utc, o.offsetTo, o.offsetFrom)
   return out.qsort (·.1 < ·.1)
 
@@ -753,10 +757,10 @@ def repeatWords (rule : String) (start : Option When) (shift : Int) (extra less 
           else if every == 1 then some s!"Every {ordinal n} {weekdayNames[wd]!} of the month"
           else some s!"Every {every} months on the {ordinal n} {weekdayNames[wd]!}"
         | [], [some d] => if d == 0 || d < -1 || d > 31 then none else some s!"{unit "month" "months"} on {monthDay d}"
-        | [], [] => first.map fun (d : Day) => s!"{unit "month" "months"} on the {ordinal d.d}"
+        | [], [] => first.map fun (d : Day) => s!"{unit "month" "months"} on the {ordinal d.d.toNat}"
         | _, _ => none
     | some "YEARLY" =>
-      let month := match months with | [some m] => if 1 ≤ m && m ≤ 12 then some m else none | [] => first.map (fun (d : Day) => d.m) | _ => none
+      let month := match months with | [some m] => if 1 ≤ m && m ≤ 12 then some m else none | [] => first.map (fun (d : Day) => d.m.toNat) | _ => none
       match month with
       | none => none
       | some m =>
@@ -1086,7 +1090,7 @@ def utcStamp (t : Int) : String :=
   let r := (t - t.fdiv DAY * DAY).toNat / 1000
   let two := fun (n : Nat) => if n < 10 then s!"0{n}" else toString n
   let y := toString d.y
-  s!"{"".pushn '0' (4 - min 4 y.length)}{y}{two d.m}{two d.d}T{two (r / 3600)}{two (r / 60 % 60)}{two (r % 60)}Z"
+  s!"{"".pushn '0' (4 - min 4 y.length)}{y}{two d.m.toNat}{two d.d.toNat}T{two (r / 3600)}{two (r / 60 % 60)}{two (r % 60)}Z"
 
 def writeProps (c : Comp) : String := String.join (c.props.toList.map Line.write)
 

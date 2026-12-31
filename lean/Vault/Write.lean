@@ -217,10 +217,19 @@ def sealSplit (epoch : Nat) (to : PublicKey) (id line : String) : IO (Option Byt
 def openSplit (r : Ring) (id : String) (epoch : Nat) (sealed : ByteArray) : Option String := do
   String.fromUTF8? (← (← r.at epoch).key.open info s!"split\n{id}\n{epoch}".toUTF8 sealed)
 
-/-- A file's sealed pieces: the same as `fileOf` in src/send/send.ts opens. -/
-def sealFile (key : SymmetricKey) (file : String) (bytes : ByteArray) : Option (List ByteArray) :=
+/-- A file's sealed pieces: the same as `fileOf` in src/send/send.ts opens, sealed from borrowed `ByteSpan`s without `extract`. -/
+def sealFile (key : SymmetricKey) (file : String) (bytes : ByteArray) : Option (List ByteArray) := Id.run do
+  let aad := s!"file\n{file}".toUTF8
   let n := pieceCount bytes.size
-  (List.range n).mapM fun i =>
-    key.seal (be32 0 ++ be32 i ++ be32 (if i + 1 == n then 1 else 0)) s!"file\n{file}".toUTF8 (bytes.extract (i * FILE_PIECE) ((i + 1) * FILE_PIECE))
+  let count := n.toUSize
+  let step := FILE_PIECE.toUSize
+  let mut out : Array ByteArray := Array.mkEmpty n
+  let mut i : USize := 0
+  while i < count do
+    let span := ByteSpan.ofOffLen bytes (i * step) step
+    let some s := key.sealPiece 0 i.toUInt32 (i + 1 == count) aad bytes span | return none
+    out := out.push s
+    i := i + 1
+  return some out.toList
 
 end Vault

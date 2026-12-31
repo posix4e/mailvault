@@ -1,3 +1,4 @@
+import Init.Data.ByteSpan
 import Std.Data.HashMap
 import Std.Data.HashSet
 import Vault.Search
@@ -16,7 +17,9 @@ change, and the parts it is sent in. The same for the app and `mvault` (CLI-19).
 * `select` says which of what was found an action would change, what is already so, and what is left alone and why.
 * `chunks` cuts the ids into the parts the vault takes (500 at most).
 
-What is proved: the needle never drops an exact match (`needle_keeps_matches`); an action changes only what it would
+What is proved: the needle never drops an exact match (`needle_keeps_matches`, about `Needles.passes`; `scanLines` reads
+lines with `FastNeedles.passes`, its `USize` form, which `bulktest` holds to the same answer on every window of random
+lines); an action changes only what it would
 change (`select_only_changes`); Expire never takes kept mail (`never_expires_kept`); to read, snoozed, kept, boxed and
 contacts' mail is left alone unless ticked (`spared_unless_included`); a shared provider or the owner's own domain is
 never offered as a domain (`never_shared_domain`); phishing and off mail are never written to (`bulk_never_offers_phishing`);
@@ -127,15 +130,94 @@ def hitOf? (ts : List Target) (c : Card) : Option Hit := do
   let t ← ts.find? (·.matches s)
   return { id := c.id, sender := s, at' := c.at', target := t }
 
+private theorem array_usize_toNat_le_size (xs : Array α) : (xs.usize).toNat ≤ xs.size := by
+  simp only [Array.usize, Nat.toUSize_eq, USize.toNat_ofNat']
+  exact Nat.mod_le xs.size USize.size
+
+@[inline] private def uget8 (b : @& ByteArray) (i : USize) : UInt8 :=
+  if h : i < b.usize then
+    b.uget i (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (ByteSpan.usize_toNat_le_size b))
+  else 0
+
+@[inline] private def standsAtFast (b n : @& ByteArray) (i total : USize) : Bool := Id.run do
+  let nSz := n.usize
+  if nSz > total - i then return false
+  let mut j : USize := 1
+  while j < nSz do
+    if uget8 b (i + j) != uget8 n j then return false
+    j := j + 1
+  return true
+
+@[inline] private def maskHasByte (m0 m1 m2 m3 : UInt64) (x : UInt8) : Bool :=
+  if x < 64 then ((m0 >>> x.toUInt64) &&& 1) != 0
+  else if x < 128 then ((m1 >>> (x - 64).toUInt64) &&& 1) != 0
+  else if x < 192 then ((m2 >>> (x - 128).toUInt64) &&& 1) != 0
+  else ((m3 >>> (x - 192).toUInt64) &&& 1) != 0
+
+@[inline] private def passesFastCore (buckets : @& Array (Array ByteArray))
+    (m0 m1 m2 m3 : UInt64) (hasEmpty : Bool)
+    (b : @& ByteArray) (start stop total : USize) : Bool := Id.run do
+  if hasEmpty then return true
+  let nb := buckets.usize
+  let mut i : USize := start
+  while i < stop do
+    let x := uget8 b i
+    if maskHasByte m0 m1 m2 m3 x then
+      let xi := x.toUSize
+      if h : xi < nb then
+        let bucket := buckets.uget xi (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (array_usize_toNat_le_size buckets))
+        let bSz := bucket.usize
+        let mut k : USize := 0
+        while hk : k < bSz do
+          let needle := bucket.uget k (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp hk) (array_usize_toNat_le_size bucket))
+          if standsAtFast b needle i total then return true
+          k := k + 1
+    i := i + 1
+  return false
+
+/-- The needles as `passesFast` reads them: byte arrays bucketed by first byte, and a 256-bit mask of the first bytes that
+begin any needle. -/
+structure FastNeedles where
+  buckets : Array (Array ByteArray)
+  m0 : UInt64
+  m1 : UInt64
+  m2 : UInt64
+  m3 : UInt64
+  empty : Bool
+
+def Needles.fast (ns : Needles) : FastNeedles := Id.run do
+  let buckets : Array (Array ByteArray) := ns.first.map fun bucket => (bucket.toArray.map fun l => ByteArray.mk l.toArray)
+  let mut m0 : UInt64 := 0
+  let mut m1 : UInt64 := 0
+  let mut m2 : UInt64 := 0
+  let mut m3 : UInt64 := 0
+  for idx in [0:buckets.size] do
+    if !buckets[idx]!.isEmpty then
+      if idx < 64 then m0 := m0 ||| ((1 : UInt64) <<< idx.toUInt64)
+      else if idx < 128 then m1 := m1 ||| ((1 : UInt64) <<< (idx - 64).toUInt64)
+      else if idx < 192 then m2 := m2 ||| ((1 : UInt64) <<< (idx - 128).toUInt64)
+      else if idx < 256 then m3 := m3 ||| ((1 : UInt64) <<< (idx - 192).toUInt64)
+  return { buckets, m0, m1, m2, m3, empty := ns.empty }
+
+/-- The runtime form of `Needles.passes` (which `needle_keeps_matches` is proved about): the same answer, read with
+`USize` cursors in registers and no `List` walk per byte. `bulktest` holds the two to the same answer on random lines. -/
+def FastNeedles.passes (f : @& FastNeedles) (b : @& ByteArray) (start stop : USize) : Bool :=
+  let total := b.usize
+  let stop := if stop < total then stop else total
+  passesFastCore f.buckets f.m0 f.m1 f.m2 f.m3 f.empty b start stop total
+
 /-- What a piece's lines hold of the targets. -/
 def scanLines (ts : List Target) (lines : ByteArray) (ns : Needles := .of (ts.map (·.needle))) : Array Hit := Id.run do
+  let fast := ns.fast
+  let total := lines.usize
   let mut out := #[]
-  let mut start := 0
-  while start < lines.size do
-    let mut stop := start
-    while stop < lines.size && lines.get! stop != 10 do stop := stop + 1
-    if ns.passes lines start stop then
-      if let some c := ((String.fromUTF8? (lines.extract start stop)).bind (Json.parse · |>.toOption)).bind Card.ofJson? then
+  let mut start : USize := 0
+  while start < total do
+    let mut stop : USize := start
+    while stop < total && uget8 lines stop != 10 do stop := stop + 1
+    if fast.passes lines start stop then
+      let lineSpan := ByteSpan.ofOffLen lines start (stop - start)
+      if let some c := ((ByteSpan.fromUTF8? lines lineSpan).bind (Json.parse · |>.toOption)).bind Card.ofJson? then
         if let some h := hitOf? ts c then out := out.push h
     start := stop + 1
   return out

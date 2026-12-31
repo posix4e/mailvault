@@ -77,6 +77,8 @@ jobs:
           node-version: 22
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
+      - run: lake test
+        working-directory: libs/cryptokit
       - run: lake build
         working-directory: lean
       - run: lean/.lake/build/bin/mvault selftest

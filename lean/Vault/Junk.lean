@@ -241,7 +241,7 @@ def arrivalJunk (via : Via) (hs : List Header) (sender : String) (own : List Str
     let domain := domainOf (trim sender)
     let strict := (f.methods.find? fun m => m.name == "dmarc" && m.result == "fail").any fun d =>
       ["reject", "quarantine"].contains (lower (d.prop "policy.dmarc"))
-        || ["p=reject", "p=quarantine"].any fun p => (findCI d.notes.toUTF8 0 p.toUTF8) < d.notes.utf8ByteSize
+        || (let b := d.notes.toUTF8; ["p=reject", "p=quarantine"].any fun p => findCI b 0 p.toUTF8 < b.usize)
     let forwarded := f.methods.any fun m => m.name == "arc" && m.result == "pass"
     (strict && !forwarded) || (!domain.isEmpty && own.any (fun d => within domain (lower d)) && !provenFor (some f) domain)
 
@@ -387,16 +387,16 @@ def lowerBytes (s : ByteArray) : ByteArray := Id.run do
   return out
 
 /-- Whether `needle`, lowercase ASCII, stands anywhere in `hay`. -/
-def has (hay : ByteArray) (needle : String) : Bool := findCI hay 0 needle.toUTF8 < hay.size
+def has (hay : ByteArray) (needle : String) : Bool := findCI hay 0 needle.toUTF8 < hay.usize
 
 def see (i : Input) (f : Facts) : Seen :=
   let found := receiverFound i.via f
   let domain := domainOf (trim i.sender.address)
   let html := i.html.toUTF8
   let text := i.text.toUTF8
-  let scan := Links.scan (html.extract 0 HTML_MAX)
+  let scan := Links.scan html HTML_MAX.toUSize
   let words := lowerBytes ((i.subject ++ "\n").toUTF8 ++ text.extract 0 TEXT_MAX)
-  let inText := bare (text.extract 0 TEXT_MAX)
+  let inText := bare text TEXT_MAX.toUSize
   let links := (scan.links ++ inText).map fun l => (l, dest l.href)
   let unread :=
     (if !i.whole then ["Only part of it is here, so this check is not complete."] else [])
@@ -428,7 +428,7 @@ def authRules (s : Seen) : List Reason :=
     let m (n : String) := f.methods.filter (·.name == n)
     let dmarcFail := (m "dmarc").find? (·.result == "fail")
     let strict (d : Method) := ["reject", "quarantine"].contains (lower (d.prop "policy.dmarc"))
-      || ["p=reject", "p=quarantine"].any fun p => (findCI d.notes.toUTF8 0 p.toUTF8) < d.notes.utf8ByteSize
+      || (let b := d.notes.toUTF8; ["p=reject", "p=quarantine"].any fun p => findCI b 0 p.toUTF8 < b.usize)
     let forwarded := (m "arc").any (·.result == "pass")
     (match dmarcFail with
       | some d =>
@@ -463,7 +463,8 @@ def nameRules (s : Seen) : List Reason :=
   if s.domain.isEmpty then [] else
   let name := s.i.sender.name
   -- a list or a service that sends on someone's behalf ("ann@corp.example via Hikers") names another address on purpose
-  let shown := if s.isList || (findCI (lower name).toUTF8 0 " via ".toUTF8) < name.utf8ByteSize then none else addressIn name
+  let nameBytes := (lower name).toUTF8
+  let shown := if s.isList || findCI nameBytes 0 " via ".toUTF8 < nameBytes.usize then none else addressIn name
   (match shown with
     | some a => if siteOf (domainOf a) != s.site then [phish 3 s!"The sender's name shows {a}, but it came from {lower (trim s.i.sender.address)}."] else []
     | none => [])

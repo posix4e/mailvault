@@ -2,11 +2,11 @@
 name = "app"
 defaultTargets = ["App"]
 
-# LeanNative main: DarwinRt.UvNet, lost-keys fix (#160), stage 3 keyboard/Mac support, and an export that uses Apple's rsync (#179).
+# LeanNative main (#182): Lean++ v4.38.0-lnpp.4, lean-silicon v0.2.4, zero-copy/unboxed UIKit & wire codecs, arm64-only Mac Catalyst.
 [[require]]
 name = "leannative"
 git = "https://github.com/LeanNative/leannative.git"
-rev = "349cd7ba08fa042ee6f66140de2d44b40896c1bd"
+rev = "637a508c83aec5ff2887129a4278c69ef79c572d"
 subDir = "framework/lean"
 
 [[require]]

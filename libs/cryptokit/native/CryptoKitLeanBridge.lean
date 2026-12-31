@@ -2,13 +2,17 @@
   Copyright (c) 2026 Alex Newman. All rights reserved.
   SPDX-License-Identifier: AGPL-3.0-or-later
 -/
+import Init.Data.MutByteSlice
+import Init.System.Volatile
+
 /-!
   # CryptoKitLeanBridge
 
   Self-contained pure Lean 4 native ARM64 Mach-O replacement for `native/cryptokit_lean.c`
   (165 LOC -> 0). Wraps `native/CryptoKitBridge.swift` (`@_cdecl("ck_*")`) and Apple's
   CommonCrypto `CCKeyDerivationPBKDF` directly into Lean 4's `ByteArray` / `External` /
-  `Option` / `IO` object ABI using `lean-silicon`'s generic `ImpureBridge` FFI primitives.
+  `Option` / `IO` object ABI using `Init.Data.MutByteSlice`, `Init.System.Volatile`, and
+  `lean-silicon`'s generic `ImpureBridge` FFI primitives.
 
   Compiled directly via:
     `lean-silicon --arch arm64 --format macho64 --platform <ios|iossim|maccatalyst> --minos 17.0
@@ -24,11 +28,6 @@ namespace CryptoKitLeanBridge
 
 @[extern "__ls_cstr"]         opaque cstr       (s : @& String) : BaseIO UInt64
 @[extern "__ls_sym_addr"]     opaque symAddr    (sym : @& String) : BaseIO UInt64
-@[extern "__ls_mem_zero"]     opaque memZero    (ptr sizeBytes : UInt64) : BaseIO Unit
-@[extern "__ls_load_u64"]     opaque loadU64    (ptr off : UInt64) : BaseIO UInt64
-@[extern "__ls_store_u8"]     opaque storeU8    (ptr off : UInt64) (v : UInt8) : BaseIO Unit
-@[extern "__ls_store_u32"]    opaque storeU32   (ptr off : UInt64) (v : UInt32) : BaseIO Unit
-@[extern "__ls_store_u64"]    opaque storeU64   (ptr off : UInt64) (v : UInt64) : BaseIO Unit
 @[extern "__ls_sgt"]          opaque sgt        (a b : UInt64) : BaseIO Bool
 @[extern "__ls_trap"]         opaque trap       : BaseIO Unit
 @[extern "__ls_lean_dec"]     opaque leanDec    (obj : UInt64) : BaseIO Unit
@@ -69,27 +68,27 @@ def __ls_globals : Array (String × Nat × Bool × Array UInt8) := #[
   ("ls_ck_key_once", 16, false, #[0xBA, 0xBC, 0xB1, 0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 ]
 
-/-! ## Lean 4 Object Layout Helpers -/
+/-! ## Lean 4 Object Layout Helpers (`Init.Data.MutByteSlice` + `Init.System.Volatile`) -/
 
 @[always_inline] private def bytesPtr (arr : UInt64) : UInt64 := arr + 24
-@[always_inline] private def bytesLen (arr : UInt64) : BaseIO UInt64 := loadU64 arr 8
-@[always_inline] private def keyBytes (obj : UInt64) : BaseIO UInt64 := loadU64 obj 16
+@[always_inline] private def bytesLen (arr : UInt64) : BaseIO UInt64 := MutByteSlice.rawLoadU64LE (arr + 8)
+@[always_inline] private def keyBytes (obj : UInt64) : BaseIO UInt64 := MutByteSlice.rawLoadU64LE (obj + 16)
 
 @[always_inline] private def allocBytes (n : UInt64) : BaseIO UInt64 := do
   let o ← lean_alloc_object (24 + n)
-  storeU32 o 0 1
-  storeU8 o 6 1
-  storeU8 o 7 248
-  storeU64 o 8 n
-  storeU64 o 16 n
+  MutByteSlice.rawStoreU32LE o 1
+  MutByteSlice.rawStoreU8 (o + 6) 1
+  MutByteSlice.rawStoreU8 (o + 7) 248
+  MutByteSlice.rawStoreU64LE (o + 8) n
+  MutByteSlice.rawStoreU64LE (o + 16) n
   pure o
 
 @[always_inline] private def allocCtor1 (tag : UInt8) (field0 : UInt64) : BaseIO UInt64 := do
   let o ← lean_alloc_object 16
-  storeU32 o 0 1
-  storeU8 o 6 1
-  storeU8 o 7 tag
-  storeU64 o 8 field0
+  MutByteSlice.rawStoreU32LE o 1
+  MutByteSlice.rawStoreU8 (o + 6) 1
+  MutByteSlice.rawStoreU8 (o + 7) tag
+  MutByteSlice.rawStoreU64LE (o + 8) field0
   pure o
 
 @[always_inline] private def mkSome (x : UInt64) : BaseIO UInt64 := allocCtor1 1 x
@@ -109,7 +108,11 @@ private def wrapOption (status : UInt32) (val : UInt64) : BaseIO UInt64 := do
 
 @[export ls_ck_key_finalize]
 def keyFinalize (p : UInt64) : BaseIO Unit := do
-  memZero p 32
+  Volatile.store64 p 0
+  Volatile.store64 (p + 8) 0
+  Volatile.store64 (p + 16) 0
+  Volatile.store64 (p + 24) 0
+  Volatile.fence
   c_free p
 
 @[export ls_ck_key_foreach]
@@ -118,11 +121,11 @@ def keyForeach (_p _f : UInt64) : BaseIO Unit := pure ()
 @[export ls_ck_init_cls]
 def initKeyClass : BaseIO Unit := do
   let c ← lean_register_external_class (← symAddr "ls_ck_key_finalize") (← symAddr "ls_ck_key_foreach")
-  storeU64 (← symAddr "ls_ck_key_cls") 0 c
+  MutByteSlice.rawStoreU64LE (← symAddr "ls_ck_key_cls") c
 
 private def keyClass : BaseIO UInt64 := do
   let _ ← pthread_once (← symAddr "ls_ck_key_once") (← symAddr "ls_ck_init_cls")
-  loadU64 (← symAddr "ls_ck_key_cls") 0
+  MutByteSlice.rawLoadU64LE (← symAddr "ls_ck_key_cls")
 
 private def keyNew : BaseIO UInt64 := do
   let p ← c_malloc 32
@@ -134,11 +137,11 @@ private def keyNew : BaseIO UInt64 := do
 private def keyObject (kPtr : UInt64) : BaseIO UInt64 := do
   let cls ← keyClass
   let o ← lean_alloc_object 24
-  storeU32 o 0 1
-  storeU8 o 6 0
-  storeU8 o 7 254 -- LeanExternal
-  storeU64 o 8 cls
-  storeU64 o 16 kPtr
+  MutByteSlice.rawStoreU32LE o 1
+  MutByteSlice.rawStoreU8 (o + 6) 0
+  MutByteSlice.rawStoreU8 (o + 7) 254 -- LeanExternal
+  MutByteSlice.rawStoreU64LE (o + 8) cls
+  MutByteSlice.rawStoreU64LE (o + 16) kPtr
   pure o
 
 /-! ## IO Entrypoints -/
@@ -304,23 +307,136 @@ def cryptokitAesOpen (key nonce aad ct : UInt64) : BaseIO UInt64 := do
     (bytesPtr out)
   wrapOption rc out
 
-private partial def deflateLoop (pack : UInt32) (x n most room : UInt64) : BaseIO UInt64 := do
-  let mostP1 := most + 1
-  let r := if room > mostP1 then mostP1 else room
-  let out ← allocBytes r
-  let done ← ck_deflate pack (bytesPtr x) n (bytesPtr out) r
-  if ← sgt done 0 then
-    storeU64 out 8 done
-    return (← mkSome out)
-  leanDec out
-  if r > most then
+/-! ## Zero-Copy Span & Pre-Sized `MutByteSlice` Entrypoints -/
+
+@[export cryptokit_buf_alloc]
+def cryptokitBufAlloc (n : UInt64) : BaseIO UInt64 :=
+  allocBytes n
+
+@[export cryptokit_buf_free]
+def cryptokitBufFree (buf : UInt64) : BaseIO UInt64 := do
+  leanDec buf
+  pure 1
+
+@[export cryptokit_buf_finish]
+def cryptokitBufFinish (buf : UInt64) (ok : UInt8) : BaseIO UInt64 := do
+  if ok != 0 then
+    mkSome buf
+  else
+    leanDec buf
+    pure 1
+
+@[export cryptokit_copy_span_into]
+def cryptokitCopySpanInto (src srcOff n dstPtr : UInt64) : BaseIO UInt8 := do
+  let sLen ← bytesLen src
+  if srcOff > sLen || n > sLen - srcOff then
+    return 0
+  if n != 0 then
+    let _ ← c_memcpy dstPtr (bytesPtr src + srcOff) n
+  pure 1
+
+@[export cryptokit_hpke_open_span]
+def cryptokitHpkeOpenSpan (key info aad sealed off n : UInt64) : BaseIO UInt64 := do
+  let sLen ← bytesLen sealed
+  if n < 81 || off > sLen || n > sLen - off then
     return 1
-  deflateLoop pack x n most (r * 3)
+  let out ← allocBytes (n - 81)
+  let rc ← ck_hpke_open
+    (← keyBytes key)
+    (bytesPtr info) (← bytesLen info)
+    (bytesPtr aad) (← bytesLen aad)
+    (bytesPtr sealed + off) n
+    (bytesPtr out)
+  wrapOption rc out
+
+@[export cryptokit_aes_open_span]
+def cryptokitAesOpenSpan (key nonce nonceOff aad ct ctOff ctLen : UInt64) : BaseIO UInt64 := do
+  let nLen ← bytesLen nonce
+  let cLen ← bytesLen ct
+  if nonceOff > nLen || 12 > nLen - nonceOff || ctLen < 16 || ctOff > cLen || ctLen > cLen - ctOff then
+    return 1
+  let out ← allocBytes (ctLen - 16)
+  let rc ← ck_aes_open
+    (← keyBytes key) (bytesPtr nonce + nonceOff)
+    (bytesPtr aad) (← bytesLen aad)
+    (bytesPtr ct + ctOff) ctLen
+    (bytesPtr out)
+  wrapOption rc out
+
+@[export cryptokit_aes_seal_span]
+def cryptokitAesSealSpan (key nonce nonceOff aad pt ptOff ptLen : UInt64) : BaseIO UInt64 := do
+  let nLen ← bytesLen nonce
+  let pLen ← bytesLen pt
+  if nonceOff > nLen || 12 > nLen - nonceOff || ptOff > pLen || ptLen > pLen - ptOff then
+    return 1
+  let out ← allocBytes (ptLen + 16)
+  let rc ← ck_aes_seal
+    (← keyBytes key) (bytesPtr nonce + nonceOff)
+    (bytesPtr aad) (← bytesLen aad)
+    (bytesPtr pt + ptOff) ptLen
+    (bytesPtr out)
+  wrapOption rc out
+
+@[export cryptokit_aes_open_ptr_into]
+def cryptokitAesOpenPtrInto (key nonce12Ptr aad ct ctOff ctLen dstPtr : UInt64) : BaseIO UInt8 := do
+  let cLen ← bytesLen ct
+  if ctLen < 16 || ctOff > cLen || ctLen > cLen - ctOff then
+    return 0
+  let rc ← ck_aes_open
+    (← keyBytes key) nonce12Ptr
+    (bytesPtr aad) (← bytesLen aad)
+    (bytesPtr ct + ctOff) ctLen
+    dstPtr
+  pure (if rc == 0 then 1 else 0)
+
+@[export cryptokit_aes_seal_ptr_into]
+def cryptokitAesSealPtrInto (key nonce12Ptr aad pt ptOff ptLen dstPtr : UInt64) : BaseIO UInt8 := do
+  let pLen ← bytesLen pt
+  if ptOff > pLen || ptLen > pLen - ptOff then
+    return 0
+  let rc ← ck_aes_seal
+    (← keyBytes key) nonce12Ptr
+    (bytesPtr aad) (← bytesLen aad)
+    (bytesPtr pt + ptOff) ptLen
+    dstPtr
+  pure (if rc == 0 then 1 else 0)
+
+@[export cryptokit_aes_seal_span_into]
+def cryptokitAesSealSpanInto (key nonce nonceOff aad pt ptOff ptLen dstPtr : UInt64) : BaseIO UInt8 := do
+  let nLen ← bytesLen nonce
+  let pLen ← bytesLen pt
+  if nonceOff > nLen || 12 > nLen - nonceOff || ptOff > pLen || ptLen > pLen - ptOff then
+    return 0
+  let rc ← ck_aes_seal
+    (← keyBytes key) (bytesPtr nonce + nonceOff)
+    (bytesPtr aad) (← bytesLen aad)
+    (bytesPtr pt + ptOff) ptLen
+    dstPtr
+  pure (if rc == 0 then 1 else 0)
 
 @[export cryptokit_deflate]
 def cryptokitDeflate (pack : UInt8) (x most : UInt64) : BaseIO UInt64 := do
   let n ← bytesLen x
-  let room0 := if pack != 0 then n + (n >>> 3) + 64 else n * 6 + 64
-  deflateLoop pack.toUInt32 x n most room0
+  let mostP1 := most + 1
+  let pack32 := pack.toUInt32
+  let mut room : UInt64 := if pack != 0 then n + (n >>> 3) + 64 else n * 6 + 64
+  let mut res : UInt64 := 1
+  let mut going : Bool := true
+  while going do
+    let r := if room > mostP1 then mostP1 else room
+    let out ← allocBytes r
+    let done ← ck_deflate pack32 (bytesPtr x) n (bytesPtr out) r
+    if ← sgt done 0 then
+      MutByteSlice.rawStoreU64LE (out + 8) done
+      res ← mkSome out
+      going := false
+    else
+      leanDec out
+      if r > most then
+        res := 1
+        going := false
+      else
+        room := r * 3
+  pure res
 
 end CryptoKitLeanBridge

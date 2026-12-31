@@ -292,8 +292,10 @@ def ROWS_AAD : ByteArray := "MailVault 3 rows".toUTF8
 def readOpened (device : CryptoKit.PrivateKey) : IO Had := do
   let some key := rowsKey device | return {}
   let bytes ← try IO.FS.readBinFile ((← root) / "rows") catch _ => return {}
-  if bytes.size < 12 then return {}
-  let some text := ((key.open (bytes.extract 0 12) ROWS_AAD (bytes.extract 12 bytes.size)).bind (CryptoKit.unpacked ·)).bind String.fromUTF8? | return {}
+  if bytes.size < 12 + 16 then return {}
+  let nonceSpan := ByteSpan.ofOffLen bytes 0 12
+  let ctSpan := ByteSpan.ofOffLen bytes 12 (bytes.usize - 12)
+  let some text := ((key.openSpan bytes nonceSpan ROWS_AAD bytes ctSpan).bind (CryptoKit.unpacked ·)).bind String.fromUTF8? | return {}
   return (text.splitOn "\n").foldl (init := {}) fun had line => match Json.parse line with
     | .ok (.arr #[.str sealed, plain]) => had.insert sealed plain
     | _ => had
@@ -305,8 +307,16 @@ def writeOpened (device : CryptoKit.PrivateKey) (items : Array Json) (had : Had)
     (((j.getObjVal? "verdict").toOption.bind fun v => (v.getObjValAs? String "why").toOption).toList)
   let lines := items.toList.flatMap fun j => (sealedOf j).filterMap fun s => had[s]?.map fun plain => (Json.arr #[.str s, plain]).compress
   let nonce ← CryptoKit.random 12
-  let some sealed := (CryptoKit.packed ("\n".intercalate lines).toUTF8).bind (key.seal nonce ROWS_AAD ·) | return
-  writeWhole ((← root) / "rows") (nonce ++ sealed)
+  let some packed := CryptoKit.packed ("\n".intercalate lines).toUTF8 | return
+  let totalLen := 12 + packed.size + 16
+  if totalLen ≥ UInt32.size then return
+  let (oBuf, dst) ← (CryptoKit.allocMutBuf totalLen.toUSize : BaseIO _)
+  let okHead ← (CryptoKit.copySpanInto nonce (ByteSpan.whole nonce) dst 0 : BaseIO _)
+  let okSeal ← if okHead then
+    (key.sealSpanInto nonce (ByteSpan.whole nonce) ROWS_AAD packed (ByteSpan.whole packed) dst 12 : BaseIO _)
+  else pure false
+  let some out ← (CryptoKit.finishMutBuf oBuf okSeal : BaseIO _) | return
+  writeWhole ((← root) / "rows") out
 
 def load (ring : Ring) (now : Nat) (had : Had := {}) : IO Kept := do
   let size : IO UInt64 := do try return (← ((← root) / "journal").metadata).byteSize catch _ => return 0
@@ -1437,7 +1447,7 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
   | .save gen id i name => saveParts fx gen id i name
   | .forget => slow do clear (← scratch)
   | .times t zone => slow do
-      let day := (civil zone t).weekday
+      let day := (civil zone t).weekday.toNat
       let at8 (days : Nat) : IO Nat := do
         let first := atHour zone t days 8
         return atHour (← zoneAt fx (some first)) t days 8
