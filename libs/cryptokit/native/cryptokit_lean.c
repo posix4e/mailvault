@@ -6,9 +6,12 @@
 #include <CommonCrypto/CommonCryptoError.h>
 #include <CommonCrypto/CommonKeyDerivation.h>
 #include <lean/lean.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "cryptokit.h"
+
+_Static_assert(offsetof(lean_sarray_object, m_data) == 24, "lean_sarray_object payload offset");
 
 #define KEY_BYTES 32
 typedef struct { uint8_t bytes[KEY_BYTES]; } ck_key;
@@ -145,6 +148,78 @@ LEAN_EXPORT lean_obj_res cryptokit_aes_open(b_lean_obj_arg key, b_lean_obj_arg n
   if (len(nonce) != 12 || len(ct) < 16) return lean_box(0);
   lean_object *out = bytes_new((size_t)len(ct) - 16);
   return option(ck_aes_open(key_of(key), ptr(nonce), ptr(aad), len(aad), ptr(ct), len(ct), lean_sarray_cptr(out)), out);
+}
+
+// -- zero-copy span & pre-sized MutByteSlice entrypoints -----------------------------------------------------
+
+LEAN_EXPORT uint64_t cryptokit_buf_alloc(size_t n) {
+  return (uint64_t)(uintptr_t)bytes_new(n);
+}
+LEAN_EXPORT lean_obj_res cryptokit_buf_free(uint64_t buf) {
+  lean_dec((lean_object *)(uintptr_t)buf);
+  return lean_box(0);
+}
+LEAN_EXPORT lean_obj_res cryptokit_buf_finish(uint64_t buf, uint8_t ok) {
+  lean_object *o = (lean_object *)(uintptr_t)buf;
+  if (ok) return some(o);
+  lean_dec(o);
+  return lean_box(0);
+}
+LEAN_EXPORT uint8_t cryptokit_copy_span_into(b_lean_obj_arg src, size_t src_off, size_t n, uint64_t dst_ptr) {
+  size_t slen = (size_t)len(src);
+  if (src_off > slen || n > slen - src_off) return 0;
+  if (n) memcpy((uint8_t *)(uintptr_t)dst_ptr, ptr(src) + src_off, n);
+  return 1;
+}
+LEAN_EXPORT lean_obj_res cryptokit_hpke_open_span(b_lean_obj_arg key, b_lean_obj_arg info, b_lean_obj_arg aad,
+                                                  b_lean_obj_arg sealed, size_t off, size_t n) {
+  size_t slen = (size_t)len(sealed);
+  if (n < 65 + 16 || off > slen || n > slen - off) return lean_box(0);
+  lean_object *out = bytes_new(n - 65 - 16);
+  return option(ck_hpke_open(key_of(key), ptr(info), len(info), ptr(aad), len(aad), ptr(sealed) + off, (ptrdiff_t)n,
+                             lean_sarray_cptr(out)),
+                out);
+}
+LEAN_EXPORT lean_obj_res cryptokit_aes_open_span(b_lean_obj_arg key, b_lean_obj_arg nonce, size_t nonce_off,
+                                                 b_lean_obj_arg aad, b_lean_obj_arg ct, size_t ct_off, size_t ct_len) {
+  size_t nlen = (size_t)len(nonce), clen = (size_t)len(ct);
+  if (nonce_off > nlen || 12 > nlen - nonce_off || ct_len < 16 || ct_off > clen || ct_len > clen - ct_off)
+    return lean_box(0);
+  lean_object *out = bytes_new(ct_len - 16);
+  return option(ck_aes_open(key_of(key), ptr(nonce) + nonce_off, ptr(aad), len(aad), ptr(ct) + ct_off,
+                            (ptrdiff_t)ct_len, lean_sarray_cptr(out)),
+                out);
+}
+LEAN_EXPORT lean_obj_res cryptokit_aes_seal_span(b_lean_obj_arg key, b_lean_obj_arg nonce, size_t nonce_off,
+                                                 b_lean_obj_arg aad, b_lean_obj_arg pt, size_t pt_off, size_t pt_len) {
+  size_t nlen = (size_t)len(nonce), plen = (size_t)len(pt);
+  if (nonce_off > nlen || 12 > nlen - nonce_off || pt_off > plen || pt_len > plen - pt_off) return lean_box(0);
+  lean_object *out = bytes_new(pt_len + 16);
+  return option(ck_aes_seal(key_of(key), ptr(nonce) + nonce_off, ptr(aad), len(aad), ptr(pt) + pt_off,
+                            (ptrdiff_t)pt_len, lean_sarray_cptr(out)),
+                out);
+}
+LEAN_EXPORT uint8_t cryptokit_aes_open_ptr_into(b_lean_obj_arg key, uint64_t nonce12_ptr, b_lean_obj_arg aad,
+                                                b_lean_obj_arg ct, size_t ct_off, size_t ct_len, uint64_t dst_ptr) {
+  size_t clen = (size_t)len(ct);
+  if (ct_len < 16 || ct_off > clen || ct_len > clen - ct_off) return 0;
+  return ck_aes_open(key_of(key), (const uint8_t *)(uintptr_t)nonce12_ptr, ptr(aad), len(aad), ptr(ct) + ct_off,
+                     (ptrdiff_t)ct_len, (uint8_t *)(uintptr_t)dst_ptr) == 0;
+}
+LEAN_EXPORT uint8_t cryptokit_aes_seal_ptr_into(b_lean_obj_arg key, uint64_t nonce12_ptr, b_lean_obj_arg aad,
+                                                b_lean_obj_arg pt, size_t pt_off, size_t pt_len, uint64_t dst_ptr) {
+  size_t plen = (size_t)len(pt);
+  if (pt_off > plen || pt_len > plen - pt_off) return 0;
+  return ck_aes_seal(key_of(key), (const uint8_t *)(uintptr_t)nonce12_ptr, ptr(aad), len(aad), ptr(pt) + pt_off,
+                     (ptrdiff_t)pt_len, (uint8_t *)(uintptr_t)dst_ptr) == 0;
+}
+LEAN_EXPORT uint8_t cryptokit_aes_seal_span_into(b_lean_obj_arg key, b_lean_obj_arg nonce, size_t nonce_off,
+                                                 b_lean_obj_arg aad, b_lean_obj_arg pt, size_t pt_off, size_t pt_len,
+                                                 uint64_t dst_ptr) {
+  size_t nlen = (size_t)len(nonce), plen = (size_t)len(pt);
+  if (nonce_off > nlen || 12 > nlen - nonce_off || pt_off > plen || pt_len > plen - pt_off) return 0;
+  return ck_aes_seal(key_of(key), ptr(nonce) + nonce_off, ptr(aad), len(aad), ptr(pt) + pt_off, (ptrdiff_t)pt_len,
+                     (uint8_t *)(uintptr_t)dst_ptr) == 0;
 }
 
 // Packed or unpacked bytes, at most `most` of them; none when it is not deflate or more than that.

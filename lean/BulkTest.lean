@@ -77,6 +77,28 @@ def main : IO UInt32 := do
       else .ofAddress s!"{names[(x / 65536) % names.size]!}@{sites[(x / 13) % sites.size]!}"
     unless same ts many.toList do differ := differ + 1
   check "and so it does for 60 sets of up to 12 targets over 3,000 cards" (differ == 0)
+  -- the runtime filter answers as the proved one does, on every window of random lines
+  let alphabet := "news@shop.example.straße-x".toUTF8
+  let mut filterDiffers := 0
+  for k in [0:200] do
+    r := rnd (r + k)
+    let ts := (List.range (k % 6)).map fun j =>
+      let x := rnd (r + j * 7)
+      if x % 3 == 0 then (Target.ofDomain? sites[(x / 11) % sites.size]!).getD default
+      else .ofAddress s!"{names[(x / 65536) % names.size]!}@{sites[(x / 13) % sites.size]!}"
+    let ns := Needles.of ((if k % 17 == 0 then [[]] else []) ++ ts.map (·.needle))
+    let fast := ns.fast
+    let mut bytes := ByteArray.empty
+    for i in [0:120] do
+      r := rnd (r + i)
+      bytes := if r % 9 == 0 then bytes ++ ByteArray.mk (ts.headD default).needle.toArray else bytes.push alphabet[(r / 65536) % alphabet.size]!
+    let body := bytes
+    -- padding that no needle holds, so the proved filter never reads past the end
+    let padded := body ++ ByteArray.mk (Array.replicate 64 10)
+    for a in [0:body.size + 1:7] do
+      for z in [a:body.size + 3:11] do
+        if fast.passes padded a.toUSize z.toUSize != ns.passes padded a z then filterDiffers := filterDiffers + 1
+  check "the runtime needle filter answers as the proved `Needles.passes` does, on 200 sets over every window [BULK-01]" (filterDiffers == 0)
   let long := (List.range 40000).map fun i => cardOf i "someone" (if i % 1000 == 0 then "news@shop.example" else s!"n{i % 97}@other{i % 13}.example")
   let much := linesOf (long.map fun c => { c with text := " ".intercalate (List.replicate 220 "sometimes words") })
   let ts := (List.range 50).map fun i => Target.ofList s!"list{i}@lists.example"

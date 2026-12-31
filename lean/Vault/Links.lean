@@ -1,3 +1,5 @@
+import Init.Data.ByteSpan
+
 /-! # Links and hosts, as a browser would read them
 
 What the junk check needs of a message's links: where each goes, and what it shows. The HTML is read in one pass over
@@ -17,33 +19,49 @@ def lowerAscii (c : Char) : Char := if 'A' ≤ c && c ≤ 'Z' then Char.ofNat (c
 def lower (s : String) : String := s.map lowerAscii
 def trim (s : String) : String := String.ofList ((s.toList.dropWhile (·.toNat ≤ 32)).reverse.dropWhile (·.toNat ≤ 32)).reverse
 
+@[inline] private def byteAt (s : @& ByteArray) (i : USize) : UInt8 :=
+  if h : i < s.usize then
+    s.uget i (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (ByteSpan.usize_toNat_le_size s))
+  else 0
+
 /-- Whether `lit`, lowercase ASCII, stands at `i` in either case. -/
-def matchCI (s : ByteArray) (i : Nat) (lit : ByteArray) : Bool := Id.run do
-  if i + lit.size > s.size then return false
-  for k in [0:lit.size] do
-    if lowerB s[i + k]! != lit[k]! then return false
+@[inline] def matchCI (s : @& ByteArray) (i : USize) (lit : @& ByteArray) (limit : USize := s.usize) : Bool := Id.run do
+  let n := if limit < s.usize then limit else s.usize
+  let litSz := lit.usize
+  if litSz > n || i > n - litSz then return false
+  let mut k : USize := 0
+  while k < litSz do
+    if lowerB (byteAt s (i + k)) != byteAt lit k then return false
+    k := k + 1
   return true
 
 /-- Where `lit` next stands from `i`, in either case; the end when nowhere. -/
-def findCI (s : ByteArray) (i : Nat) (lit : ByteArray) : Nat := Id.run do
-  if lit.size == 0 then return i
-  let c := lit[0]!
-  let mut j := i
-  while j + lit.size ≤ s.size do
-    if lowerB s[j]! == c && matchCI s j lit then return j
+def findCI (s : @& ByteArray) (i : USize) (lit : @& ByteArray) (limit : USize := s.usize) : USize := Id.run do
+  let n := if limit < s.usize then limit else s.usize
+  let litSz := lit.usize
+  if litSz == 0 then return i
+  if litSz > n || i > n - litSz then return n
+  let last := n - litSz
+  let c := byteAt lit 0
+  let mut j : USize := i
+  while j ≤ last do
+    if lowerB (byteAt s j) == c && matchCI s j lit n then return j
+    if j == last then break
     j := j + 1
-  return s.size
+  return n
 
 /-- Where byte `b` next stands from `i`; the end when nowhere. -/
-def findB (s : ByteArray) (i : Nat) (b : UInt8) : Nat := Id.run do
-  let mut j := i
-  while j < s.size do
-    if s[j]! == b then return j
+def findB (s : @& ByteArray) (i : USize) (b : UInt8) (limit : USize := s.usize) : USize := Id.run do
+  let n := if limit < s.usize then limit else s.usize
+  let mut j : USize := i
+  while j < n do
+    if byteAt s j == b then return j
     j := j + 1
-  return s.size
+  return n
 
-def slice (s : ByteArray) (a z : Nat) : String := (String.fromUTF8? (s.extract a z)).getD ""
-def lowerSlice (s : ByteArray) (a z : Nat) : String := lower (slice s a z)
+@[inline] def slice (s : @& ByteArray) (a z : USize) : String :=
+  if a < z then (ByteSpan.fromUTF8? s (ByteSpan.ofOffLen s a (z - a))).getD "" else ""
+def lowerSlice (s : @& ByteArray) (a z : USize) : String := lower (slice s a z)
 
 /-- `&amp;`, `&#38;`, `&#x26;` and the few named ones mail uses, decoded; an entity it does not know stays as written. -/
 def decodeEntities (s : String) : String := Id.run do
@@ -133,10 +151,25 @@ private def HREF : ByteArray := "href".toUTF8
 private def ACTION : ByteArray := "action".toUTF8
 private def TYPE : ByteArray := "type".toUTF8
 /-- What is inside these is not shown as words, and is not markup to read. -/
-private def RAW : List ByteArray := ["script", "style", "textarea", "title"].map String.toUTF8
+private def RAW_TAGS : Array (ByteArray × ByteArray) :=
+  #["script", "style", "textarea", "title"].map fun t => (t.toUTF8, ("</" ++ t).toUTF8)
 
 /-- Whether the bytes from `a` to `z` are `lit`, lowercase ASCII, in either case. -/
-@[inline] def isWord (s : ByteArray) (a z : Nat) (lit : ByteArray) : Bool := z - a == lit.size && matchCI s a lit
+@[inline] def isWord (s : @& ByteArray) (a z : USize) (lit : @& ByteArray) (limit : USize := s.usize) : Bool :=
+  a ≤ z && z - a == lit.usize && matchCI s a lit limit
+
+private theorem array_usize_toNat_le_size (xs : Array α) : (xs.usize).toNat ≤ xs.size := by
+  simp only [Array.usize, Nat.toUSize_eq, USize.toNat_ofNat']
+  exact Nat.mod_le xs.size USize.size
+
+@[inline] private def rawEnd? (s : @& ByteArray) (a z limit : USize) : Option ByteArray := Id.run do
+  let n := RAW_TAGS.usize
+  let mut k : USize := 0
+  while h : k < n do
+    let (openTag, closeTag) := RAW_TAGS.uget k (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (array_usize_toNat_le_size RAW_TAGS))
+    if isWord s a z openTag limit then return some closeTag
+    k := k + 1
+  return none
 
 /-- The three attributes a check needs of a tag. -/
 structure Attrs where
@@ -147,50 +180,55 @@ structure Attrs where
 
 /-- Where a tag's attributes end, and those a check needs. A quote that never closes runs to the end, as a browser
 reads it, and so does a tag. -/
-def attributes (s : ByteArray) (start : Nat) (keep : Bool := true) : Nat × Attrs × Bool := Id.run do
-  let n := s.size
-  let mut j := start
+def attributes (s : @& ByteArray) (start : USize) (keep : Bool := true) (limit : USize := s.usize) : USize × Attrs × Bool := Id.run do
+  let n := if limit < s.usize then limit else s.usize
+  let maxVal := VALUE_MAX.toUSize
+  let mut j : USize := start
   let mut found : Attrs := {}
   let mut broken := false
   while j < n do
-    let b := s[j]!
+    let b := byteAt s j
     if isSpaceB b || b == 47 then
       j := j + 1
       continue
     if b == 62 then return (j + 1, found, broken)
     let a := j
-    while j < n && !(isSpaceB s[j]! || s[j]! == 61 || s[j]! == 62 || s[j]! == 47) do j := j + 1
+    while j < n && !(let c := byteAt s j; isSpaceB c || c == 61 || c == 62 || c == 47) do j := j + 1
     if j == a then j := j + 1
     let z := j
-    while j < n && isSpaceB s[j]! do j := j + 1
-    if j < n && s[j]! == 61 then
+    while j < n && isSpaceB (byteAt s j) do j := j + 1
+    if j < n && byteAt s j == 61 then
       j := j + 1
-      while j < n && isSpaceB s[j]! do j := j + 1
+      while j < n && isSpaceB (byteAt s j) do j := j + 1
       let mut v0 := j
       let mut v1 := j
-      if j < n && (s[j]! == 34 || s[j]! == 39) then
-        let close := findB s (j + 1) s[j]!
+      if j < n && (byteAt s j == 34 || byteAt s j == 39) then
+        let close := findB s (j + 1) (byteAt s j) n
         if close == n then broken := true
         v0 := j + 1
         v1 := close
-        j := min n (close + 1)
+        j := if close < n then close + 1 else n
       else
-        while j < n && !(isSpaceB s[j]! || s[j]! == 62) do j := j + 1
+        while j < n && !(let c := byteAt s j; isSpaceB c || c == 62) do j := j + 1
         v1 := j
-      let wanted := isWord s a z HREF || isWord s a z ACTION || isWord s a z TYPE
-      if wanted && v1 - v0 > VALUE_MAX then broken := true
+      let isHref := isWord s a z HREF n
+      let isAction := !isHref && isWord s a z ACTION n
+      let isType := !isHref && !isAction && isWord s a z TYPE n
+      let wanted := isHref || isAction || isType
+      if wanted && v1 - v0 > maxVal then broken := true
       else if wanted then
         -- past the links read, an address is only counted
-        let v := if keep || isWord s a z TYPE then decodeEntities (slice s v0 v1) else ""
-        if isWord s a z HREF then found := { found with href := found.href <|> some v }
-        else if isWord s a z ACTION then found := { found with action := found.action <|> some v }
+        let v := if keep || isType then decodeEntities (slice s v0 v1) else ""
+        if isHref then found := { found with href := found.href <|> some v }
+        else if isAction then found := { found with action := found.action <|> some v }
         else found := { found with type := found.type <|> some v }
   return (n, found, true)
 
 /-- Where a tag's name that starts at `i` ends. -/
-def nameEnd (s : ByteArray) (i : Nat) : Nat := Id.run do
-  let mut j := i
-  while j < s.size && isAlnumB s[j]! do j := j + 1
+def nameEnd (s : @& ByteArray) (i : USize) (limit : USize := s.usize) : USize := Id.run do
+  let n := if limit < s.usize then limit else s.usize
+  let mut j : USize := i
+  while j < n && isAlnumB (byteAt s j) do j := j + 1
   return j
 
 private def shown (bytes : ByteArray) : String := squeeze (decodeEntities ((String.fromUTF8? bytes).getD ""))
@@ -200,57 +238,62 @@ def Scan.add (out : Scan) (href : String) (words : Unit → String := fun _ => "
   if out.links.size < LINKS_MAX then { out with links := out.links.push { href, shows := words (), form } } else { out with more := out.more + 1 }
 
 /-- Every link in the HTML, with the words it shows; forms, and whether one asks for a password. -/
-def scan (s : ByteArray) : Scan := Id.run do
-  let n := s.size
+def scan (s : @& ByteArray) (limit : USize := s.usize) : Scan := Id.run do
+  let n := if limit < s.usize then limit else s.usize
   let mut out : Scan := {}
   -- the anchor being read, and its words so far
   let mut href : Option String := none
   let mut words := ByteArray.empty
-  let mut i := 0
+  let mut i : USize := 0
   while i < n do
-    let b := s[i]!
+    let b := byteAt s i
     if b != 60 then
       -- kept to a whole character, so the words are still text
       if href.isSome && (words.size < SHOWS_MAX || (b &&& 0xC0) == 0x80) then words := words.push b
       i := i + 1
       continue
-    if matchCI s i COMMENT then
-      let e := findCI s (i + 4) COMMENT_END
-      if e == n then out := { out with broken := true }
-      i := e + 3
+    if matchCI s i COMMENT n then
+      let e := findCI s (i + 4) COMMENT_END n
+      if e == n then
+        out := { out with broken := true }
+        i := n
+      else
+        i := e + 3
       continue
-    let next := s[i + 1]?.getD 0
+    let next := if i + 1 < n then byteAt s (i + 1) else 0
     if next == 33 || next == 63 then
-      i := findB s i 62 + 1
+      let close := findB s i 62 n
+      i := if close < n then close + 1 else n
       continue
     if next == 47 then
-      let j := nameEnd s (i + 2)
-      if isWord s (i + 2) j A then
+      let j := nameEnd s (i + 2) n
+      if isWord s (i + 2) j A n then
         if let some h := href then out := out.add h fun _ => shown words
         href := none
         words := ByteArray.empty
-      i := findB s j 62 + 1
+      let close := findB s j 62 n
+      i := if close < n then close + 1 else n
       continue
     if !isLetterB next then
       if href.isSome && words.size < SHOWS_MAX then words := words.push b
       i := i + 1
       continue
-    let j := nameEnd s (i + 1)
-    let (after, attrs, broken) := attributes s j (out.links.size < LINKS_MAX)
+    let j := nameEnd s (i + 1) n
+    let (after, attrs, broken) := attributes s j (out.links.size < LINKS_MAX) n
     if broken then out := { out with broken := true }
-    if isWord s (i + 1) j A then
+    if isWord s (i + 1) j A n then
       if let some h := href then out := out.add h fun _ => shown words
       href := attrs.href
       words := ByteArray.empty
-    else if isWord s (i + 1) j AREA then
+    else if isWord s (i + 1) j AREA n then
       if let some h := attrs.href then out := out.add h
-    else if isWord s (i + 1) j FORM then
+    else if isWord s (i + 1) j FORM n then
       out := { out with forms := out.forms + 1 }
       if let some h := attrs.action then out := out.add h (form := true)
-    else if isWord s (i + 1) j INPUT then
+    else if isWord s (i + 1) j INPUT n then
       if attrs.type.map lower == some "password" then out := { out with password := true }
-    else if let some raw := RAW.find? (isWord s (i + 1) j ·) then
-      i := findCI s after ("</".toUTF8 ++ raw)
+    else if let some closeTag := rawEnd? s (i + 1) j n then
+      i := findCI s after closeTag n
       continue
     i := after
   if let some h := href then out := out.add h fun _ => shown words
@@ -260,21 +303,22 @@ private def HTTP : ByteArray := "http://".toUTF8
 private def HTTPS : ByteArray := "https://".toUTF8
 
 /-- Web addresses written out in a text, each showing only itself. -/
-def bare (s : ByteArray) : Array Link := Id.run do
-  let n := s.size
+def bare (s : @& ByteArray) (limit : USize := s.usize) : Array Link := Id.run do
+  let n := if limit < s.usize then limit else s.usize
+  let maxVal := VALUE_MAX.toUSize
   let mut out := #[]
-  let mut i := 0
+  let mut i : USize := 0
   while i < n do
-    let start := if matchCI s i HTTPS then i + 8 else if matchCI s i HTTP then i + 7 else 0
-    if start == 0 || (i > 0 && isAlnumB s[i - 1]!) then
+    let start : USize := if matchCI s i HTTPS n then i + 8 else if matchCI s i HTTP n then i + 7 else 0
+    if start == 0 || (i > 0 && isAlnumB (byteAt s (i - 1))) then
       i := i + 1
       continue
-    let mut j := start
-    while j < n && !(s[j]! ≤ 32 || s[j]! == 60 || s[j]! == 62 || s[j]! == 34 || s[j]! == 39 || s[j]! == 41 || s[j]! == 93) do j := j + 1
-    while j > start && (s[j - 1]! == 46 || s[j - 1]! == 44 || s[j - 1]! == 59 || s[j - 1]! == 58 || s[j - 1]! == 33 || s[j - 1]! == 63) do
+    let mut j : USize := start
+    while j < n && !(let c := byteAt s j; c ≤ 32 || c == 60 || c == 62 || c == 34 || c == 39 || c == 41 || c == 93) do j := j + 1
+    while j > start && (let c := byteAt s (j - 1); c == 46 || c == 44 || c == 59 || c == 58 || c == 33 || c == 63) do
       j := j - 1
-    if j > start && j - i ≤ VALUE_MAX && out.size < LINKS_MAX then out := out.push { href := slice s i j }
-    i := max (i + 1) j
+    if j > start && j - i ≤ maxVal && out.size < LINKS_MAX then out := out.push { href := slice s i j }
+    i := if i + 1 > j then i + 1 else j
   return out
 
 /-! ## Where an address goes -/

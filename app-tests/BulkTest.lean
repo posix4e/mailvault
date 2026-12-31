@@ -473,6 +473,7 @@ def pickerIn (h : LeanNative.Html Msg) (id : String) : Option (List String × Na
   | some (.picker _ os sel _) => some (os, sel)
   | _ => none
 
+set_option maxHeartbeats 400000 in
 def viewTests : T Unit := do
   let news := Vault.Bulk.Target.ofAddress "news@shop.example"
   let hits := (List.range 37).map (fun i => hit (i + 1) "news@shop.example" news) ++ (List.range 2177).map (fun i => hit (i + 100) "news@shop.example" news { done := some (T0 - DAY) })

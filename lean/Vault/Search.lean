@@ -1,3 +1,4 @@
+import Init.Data.ByteSpan
 import Vault.Client
 import Vault.Fold
 
@@ -188,32 +189,69 @@ def persons (q : Query) : Array (ByteArray × Array ByteArray) :=
         ((ws.splitOn " ").filter (!·.isEmpty)).toArray.map (·.toUTF8))
     | _ => none).toArray
 
-@[inline] private def isAt (b n : ByteArray) (i : Nat) : Bool := Id.run do
-  for j in [1:n.size] do
-    if b.get! (i + j) != n.get! j then return false
+@[inline] private def uget8 (b : @& ByteArray) (i : USize) : UInt8 :=
+  if h : i < b.usize then
+    b.uget i (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (ByteSpan.usize_toNat_le_size b))
+  else 0
+
+@[inline] private def isAt (b n : @& ByteArray) (i : USize) : Bool := Id.run do
+  let nSz := n.usize
+  let mut j : USize := 1
+  while j < nSz do
+    if uget8 b (i + j) != uget8 n j then return false
+    j := j + 1
   return true
 
-/-- Whether `n` is in `b` between `from'` and `to`. -/
-def holds (b n : ByteArray) (from' to : Nat) : Bool := Id.run do
-  if n.size == 0 then return true
-  let first := n.get! 0
-  let mut i := from'
-  while i + n.size ≤ to do
-    if b.get! i == first && isAt b n i then return true
+/-- Whether `n` is in `b` between `from'` and `to` (`USize` register-scalarized inner scan). -/
+def holds (b n : @& ByteArray) (from' to : USize) : Bool := Id.run do
+  let nSz := n.usize
+  if nSz == 0 then return true
+  if to < nSz || from' > to - nSz then return false
+  let lim := to - nSz
+  let first := uget8 n 0
+  let mut i : USize := from'
+  while i ≤ lim do
+    if uget8 b i == first && isAt b n i then return true
+    if i == lim then break
     i := i + 1
   return false
+
+private theorem array_usize_toNat_le_size (xs : Array α) : (xs.usize).toNat ≤ xs.size := by
+  simp only [Array.usize, Nat.toUSize_eq, USize.toNat_ofNat']
+  exact Nat.mod_le xs.size USize.size
+
+@[inline] private def allNeedlesHold (lines : @& ByteArray) (ns : @& Array ByteArray) (start stop : USize) : Bool := Id.run do
+  let n := ns.usize
+  let mut k : USize := 0
+  while h : k < n do
+    let needle := ns.uget k (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (array_usize_toNat_le_size ns))
+    if !holds lines needle start stop then return false
+    k := k + 1
+  return true
+
+@[inline] private def allPersonsHold (lines : @& ByteArray) (ps : @& Array (ByteArray × Array ByteArray)) (start stop : USize) : Bool := Id.run do
+  let n := ps.usize
+  let mut k : USize := 0
+  while h : k < n do
+    let (a, ws) := ps.uget k (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (array_usize_toNat_le_size ps))
+    if !holds lines a start stop then
+      if ws.isEmpty || !allNeedlesHold lines ws start stop then return false
+    k := k + 1
+  return true
 
 /-- The cards of a piece that may be found. -/
 def scan (q : Query) (lines : ByteArray) : Array Card := Id.run do
   let ns := needles q
   let ps := persons q
+  let total := lines.usize
   let mut out := #[]
-  let mut start := 0
-  while start < lines.size do
-    let mut stop := start
-    while stop < lines.size && lines.get! stop != 10 do stop := stop + 1
-    if ns.all (holds lines · start stop) && ps.all fun (a, ws) => holds lines a start stop || (!ws.isEmpty && ws.all (holds lines · start stop)) then
-      if let some c := ((String.fromUTF8? (lines.extract start stop)).bind (Json.parse · |>.toOption)).bind Card.ofJson? then
+  let mut start : USize := 0
+  while start < total do
+    let mut stop : USize := start
+    while stop < total && uget8 lines stop != 10 do stop := stop + 1
+    if allNeedlesHold lines ns start stop && allPersonsHold lines ps start stop then
+      let lineSpan := ByteSpan.ofOffLen lines start (stop - start)
+      if let some c := ((ByteSpan.fromUTF8? lines lineSpan).bind (Json.parse · |>.toOption)).bind Card.ofJson? then
         if mayBe q c then out := out.push c
     start := stop + 1
   return out

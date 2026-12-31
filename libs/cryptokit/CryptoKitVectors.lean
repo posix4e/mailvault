@@ -105,6 +105,47 @@ def all : ReaderT Report IO Unit := do
   check "HMAC is the key's" (n1.hmac words == n1.hmac words && n1.hmac words != (n1.derive "a".toUTF8).hmac words && (n1.hmac words).size == 32)
   check "random bytes are as many as asked, and not the same twice" ((← random 16).size == 16 && (← random 16) != (← random 16) && (← random 0).size == 0)
 
+  -- zero-copy ByteSpan & pre-sized MutByteSlice chunking
+  let pad := "prefix!".toUTF8
+  let tail := "!suffix".toUTF8
+  let framedIv := pad ++ iv ++ tail
+  let framedPt := pad ++ p ++ tail
+  let ivSpan := ByteSpan.ofOffLen framedIv pad.usize 12
+  let ptSpan := ByteSpan.ofOffLen framedPt pad.usize p.usize
+  same "AES-256-GCM sealSpan from borrowed sub-spans" (k.sealSpan framedIv ivSpan a framedPt ptSpan) c
+  let ctBytes := hex c
+  let framedCt := pad ++ ctBytes ++ tail
+  let ctSpan := ByteSpan.ofOffLen framedCt pad.usize ctBytes.usize
+  check "AES-256-GCM openSpan from borrowed sub-spans" (k.openSpan framedIv ivSpan a framedCt ctSpan == some p)
+  check "AES-256-GCM openSpan refuses wrong nonce span length"
+    ((k.openSpan framedIv (ByteSpan.ofOffLen framedIv pad.usize 11) a framedCt ctSpan).isNone)
+  let framedHpke := pad ++ s ++ tail
+  check "HPKE openSpan from borrowed sub-span"
+    (me.openSpan info aad0 framedHpke (ByteSpan.ofOffLen framedHpke pad.usize s.usize) == some words)
+  let chunkSz : USize := 1024
+  for total in [0, 1, 1023, 1024, 1025, 2048, 2500] do
+    let sample ← random total
+    let count := max 1 ((total + 1023) / 1024)
+    let mut combined := pad
+    let mut okAll := true
+    for idx in [0:count] do
+      let sp := ByteSpan.ofOffLen sample (idx * 1024).toUSize chunkSz
+      match n1.sealPiece 7 idx.toUInt32 (idx + 1 == count) a sample sp with
+      | some piece => combined := combined ++ piece
+      | none => okAll := false
+    let sealedLen := combined.size - pad.size
+    combined := combined ++ tail
+    let spAll := ByteSpan.ofOffLen combined pad.usize sealedLen.toUSize
+    let opened := n1.openPieces a combined spAll 7 chunkSz
+    let badPart := n1.openPieces a combined spAll 8 chunkSz
+    let tampered := changed combined (pad.size + sealedLen - 1)
+    let badTag := n1.openPieces a tampered spAll 7 chunkSz
+    check s!"MutByteSlice openPieces round-trips {total} bytes and rejects wrong part or tag"
+      (okAll && opened == some sample && badPart.isNone && badTag.isNone)
+  let rep := (String.join (List.replicate 64 "MailVault deflate round-trip. ")).toUTF8
+  check "raw deflate packs and unpacks (and refuses above `most`)"
+    ((packed rep).bind (unpacked ·) == some rep && ((packed rep).bind (unpacked · 16)).isNone)
+
   -- what a device does all day: a list's envelopes
   let env := ByteArray.mk (Array.replicate 2500 65)
   let some one ← me.publicKey.seal info aad0 env | throw (IO.userError "seal")

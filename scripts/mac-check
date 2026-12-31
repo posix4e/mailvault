@@ -18,7 +18,6 @@ SIGNED = "--signed" in sys.argv
 env = {**os.environ, "APP_DIR": f"{ROOT}/app", "APP_ROOT": "App", "SCHEME": "MailVault", "MAILVAULT_BUNDLE_ID": ID,
        # so that nobody takes it for their own, which may be open beside it
        "MAILVAULT_SHOWN_NAME": "Test, do not click"}
-env.setdefault("LEAN_X86_64_PREFIX", os.path.expanduser("~/lean-x86_64/lean-4.35.0-darwin"))
 if SIGNED: env["MAILVAULT_SIGNED"] = "1"
 bad = 0
 def check(what, ok, more=""):

@@ -1,0 +1,91 @@
+#!/bin/bash
+# The pinned lean-silicon release for MailVault's native ARM64 builds (`leanplusplus/lean4:v4.38.0-lnpp.4`),
+# downloaded once from GitHub Releases and verified against both its archive SHA-256 and the extracted
+# `bin/lean-silicon` SHA-256; prints the binary path.
+#
+#   LEAN_SILICON="$(scripts/install-lean-silicon)"
+#
+# If `LEAN_SILICON_BIN` points to an already-extracted binary matching the pinned SHA-256, it is verified
+# and returned directly without re-downloading.
+set -euo pipefail
+
+VERSION="v0.2.4"
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+case "$OS/$ARCH" in
+  Darwin/arm64)
+    PLATFORM="darwin-arm64"
+    ARCHIVE_SHA256="c7147818111778fd66e5481799acafdd467c02f4b2515720209ac279f6b7522f"
+    BIN_SHA256="a357c9786bb7b073adc93fc2172f3fb28a8f170d670184931a10782222ef10a1"
+    ;;
+  Linux/x86_64)
+    PLATFORM="linux-x86_64"
+    ARCHIVE_SHA256="271534a2b4c3ab24902cc053df5394da4736b3590478280c57d88b20f60b1091"
+    BIN_SHA256="1391bfcc1046e8ded7c639e3eb21e4f8845e7295f28401060676ea88ac3c6d39"
+    ;;
+  *)
+    echo "install-lean-silicon: no lean-silicon $VERSION release pinned for $OS/$ARCH" >&2
+    exit 1
+    ;;
+esac
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+if [ -n "${LEAN_SILICON_BIN:-}" ] && [ -x "$LEAN_SILICON_BIN" ]; then
+  got="$(sha256_of "$LEAN_SILICON_BIN")"
+  if [ "$got" = "$BIN_SHA256" ]; then
+    printf '%s\n' "$LEAN_SILICON_BIN"
+    exit 0
+  fi
+  echo "install-lean-silicon: LEAN_SILICON_BIN ($LEAN_SILICON_BIN) SHA-256 mismatch: got $got, expected $BIN_SHA256" >&2
+  exit 1
+fi
+
+STEM="lean-silicon-$VERSION-$PLATFORM"
+NAME="$STEM.tar.gz"
+ROOT="${LEAN_SILICON_CACHE:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/mailvault-lean-silicon-$VERSION}"
+ARCHIVE="$ROOT/$NAME"
+BIN="$ROOT/$STEM/bin/lean-silicon"
+
+verified_archive() { [ -f "$1" ] && [ "$(sha256_of "$1")" = "$ARCHIVE_SHA256" ]; }
+verified_bin() { [ -x "$1" ] && [ "$(sha256_of "$1")" = "$BIN_SHA256" ]; }
+
+if ! verified_bin "$BIN"; then
+  install -d -m 700 "$ROOT"
+  WORK="$(mktemp -d "$ROOT/install.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+  if verified_archive "$ARCHIVE"; then
+    cp "$ARCHIVE" "$WORK/$NAME"
+  else
+    curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error \
+      --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 \
+      "https://github.com/leanplusplus/lean-silicon/releases/download/$VERSION/$NAME" \
+      --output "$WORK/$NAME"
+    verified_archive "$WORK/$NAME" || {
+      echo "install-lean-silicon: archive checksum mismatch: expected $ARCHIVE_SHA256" >&2
+      exit 1
+    }
+    mv -f "$WORK/$NAME" "$ARCHIVE"
+    cp "$ARCHIVE" "$WORK/$NAME"
+  fi
+  tar -xzf "$WORK/$NAME" -C "$WORK"
+  verified_bin "$WORK/$STEM/bin/lean-silicon" || {
+    echo "install-lean-silicon: binary checksum mismatch: expected $BIN_SHA256" >&2
+    exit 1
+  }
+  /usr/bin/python3 -I -c 'import os, sys
+try: os.rename(sys.argv[1], sys.argv[2])
+except OSError: pass' "$WORK/$STEM" "$ROOT/$STEM"
+fi
+
+verified_bin "$BIN" || {
+  echo "install-lean-silicon: $BIN failed SHA-256 check (expected $BIN_SHA256): delete $ROOT/$STEM" >&2
+  exit 1
+}
+printf '%s\n' "$BIN"
