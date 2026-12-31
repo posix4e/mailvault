@@ -1,0 +1,56 @@
+{
+  "what": "What a passphrase and a recovery kit are made into, and how each is read as typed: values that no change to the code may change, or a vault no longer opens. All of it is made up, and the bytes are in hex. test/node/derivation.test.ts works every value out again with Node's own crypto; mvault selftest (lean/Mvault/SelfTest.lean) holds the same values and checks them with CryptoKit. index is which of the eight tries gave the holder's key, and passedOver the tries before it, which are no P-256 key. A kit of null, or settled of null, is one that is refused.",
+  "passphrases": [
+    { "typed": "olive kitten ribbon anchor meadow lantern", "salt": "000102030405060708090a0b0c0d0e0f", "rounds": 600000, "index": 0, "public": "04f76d048653c175874a2bf7f991a0aa1901f0c3eff22ca51ceb541ce902d8caaed0721ed46b128a1905300edee230d69ebcc292a8cab01e12006c83fb8d826ec2", "proofSha256": "4584a9928b91b18c4a84d32f8f793e2b036fb92bc72243821deb948b18172dab" },
+    { "typed": "  Tr0ub4dor&3 ~ {plain} \"signs\" \\ and  two spaces\t", "salt": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf", "rounds": 1000000, "index": 0, "public": "04369ff084dc60db68b28f6fd685fe07c741964c85419a2894af218e632132da15de1e455f79b5a8bb984fc5152d43ce7e0c37108270e4ecf409ecfcad6abe5fff", "proofSha256": "e55da981aca618c457612529662645e1e4da14fc4dba61658e56704a54ed7f9a" }
+  ],
+  "kits": [
+    { "kit": "000102030405060708090a0b0c0d0e0f10111213", "text": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0", "index": 0, "public": "040fff289a36b653e713e25b9c3a18cd4dabfca4c970a840a4d0ce1bc832c899ad1c6a6bea3c6e6ecfb8357b871c6367f0541c108e04d9940320b96f957ca192c0", "proofSha256": "520671ac3e9796f86efc632bd5f4e6e984d2e834d0473b3838479a9be22c0e6c", "passedOver": [] },
+    { "kit": "ffffffffffffffffffffffffffffffffffffffff", "text": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-KA6G", "index": 0, "public": "04b883b2509b01773373731872a3712d61bc64164964699c51a1853d4efafc4b14e43ab32f1bc3fb5a6342873e601cd0cef29d523f59f2ec07238c10babf9afebd", "proofSha256": "ca317c5616e198c8eb864345000bb6b6d1d0e8aec950708a4cb3a7c0babeee4e", "passedOver": [] },
+    { "kit": "00000000000000000000000000000000922c3b02", "text": "0000-0000-0000-0000-0000-0000-0292-RER2-VB50", "index": 1, "public": "04094669912614c6981745234f2d5e670cdfb9ac038f1a316a14233bdaa3cfd75b818e107362a3e55fbdb92e4d63999fa4a08ab634615d396160dccc8989c55af8", "proofSha256": "d6f6840a2fe5c2ebb52060f7d1a7d803cc995b250dfecca9d66eacee34885490", "passedOver": ["ffffffff5574b7677ae49793d5e5c0dd5175cb96de775c60736ee527fe5340ea"] }
+  ],
+  "kitsRead": [
+    { "typed": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0", "kit": "000102030405060708090a0b0c0d0e0f10111213" },
+    { "typed": "000g 40r4 0m30 e209 185g r38e 1w81 24gk wyq0", "kit": "000102030405060708090a0b0c0d0e0f10111213" },
+    { "typed": "OOOG-4OR4-OM3O-E2O9-I85G-R38E-LW8I-24GK-WYQO", "kit": "000102030405060708090a0b0c0d0e0f10111213" },
+    { "typed": "ooog4or4om3oe2o9l85gr38eiw8l24gkwyqo", "kit": "000102030405060708090a0b0c0d0e0f10111213" },
+    { "typed": "  000G-40R4-0M30-E209-185G - R38E-1W81-24GK-WYQ0  ", "kit": "000102030405060708090a0b0c0d0e0f10111213" },
+    { "typed": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0\n", "kit": null },
+    { "typed": "000G\t40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0", "kit": null },
+    { "typed": "100G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0", "kit": null },
+    { "typed": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ1", "kit": null },
+    { "typed": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ", "kit": null },
+    { "typed": "000G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0-0", "kit": null },
+    { "typed": "U00G-40R4-0M30-E209-185G-R38E-1W81-24GK-WYQ0", "kit": null },
+    { "typed": "000G-40R4-0M30-E209-\u013185G-R38E-1W81-24GK-WYQ0", "kit": null },
+    { "typed": "0000-0000-0000-0000-0000-0000-0000-0000-KA6G", "kit": null },
+    { "typed": "", "kit": null }
+  ],
+  "settlings": [
+    { "typed": "six words", "settled": "six words" },
+    { "typed": "  six words  ", "settled": "six words" },
+    { "typed": "\tsix words\t", "settled": "six words" },
+    { "typed": "\n six words \r\n", "settled": "six words" },
+    { "typed": "six  words", "settled": "six  words" },
+    { "typed": " ~ ! ", "settled": "~ !" },
+    { "typed": "a", "settled": "a" },
+    { "typed": "six\twords", "settled": null },
+    { "typed": "six\nwords", "settled": null },
+    { "typed": "caf\u00e9", "settled": null },
+    { "typed": "  caf\u00e9  ", "settled": null },
+    { "typed": "cafe\u0301", "settled": null },
+    { "typed": "\u00a0six words", "settled": null },
+    { "typed": "six words\u00a0", "settled": null },
+    { "typed": "\u000bsix words", "settled": null },
+    { "typed": "six words\f", "settled": null },
+    { "typed": "six words\u007f", "settled": null },
+    { "typed": "six\u0000words", "settled": null },
+    { "typed": "\u3000six words", "settled": null },
+    { "typed": "six words\u2028", "settled": null },
+    { "typed": "\uff53\uff49\uff58", "settled": null },
+    { "typed": "", "settled": null },
+    { "typed": "   ", "settled": null },
+    { "typed": " \t\n\r ", "settled": null }
+  ],
+  "roundsRefused": [4294967296, 4294967297]
+}

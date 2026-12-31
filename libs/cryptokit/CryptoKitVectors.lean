@@ -59,6 +59,9 @@ def all : ReaderT Report IO Unit := do
   same "PBKDF2-HMAC-SHA256 (RFC 7914, section 11, 80,000 rounds)" (words "Password" "NaCl" 80000) "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"
   check "PBKDF2 refuses no password, no salt and no rounds"
     ((words "" "salt" 1).isNone && (words "p" "" 1).isNone && (words "p" "salt" 0).isNone && (words "p" "salt" (2 ^ 32)).isNone)
+  -- cut to 32 bits, 2^32 + 1 would be the single round of the vector above
+  check "PBKDF2 refuses rounds that do not fit 32 bits, and takes them for no smaller number"
+    ((words "passwd" "salt" (2 ^ 32)).isNone && (words "passwd" "salt" (2 ^ 32 + 1)).isNone && (words "passwd" "salt" (2 ^ 64 + 1)).isNone)
   check "HKDF refuses no length, and more than 255 blocks" ((hkdf pkRm.toUTF8 .empty .empty 0).isNone && (hkdf pkRm.toUTF8 .empty .empty 8161).isNone)
 
   let some k := SymmetricKey.ofBytes? (hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308") | throw (IO.userError "key")
@@ -97,6 +100,13 @@ def all : ReaderT Report IO Unit := do
   check "nothing is sealed to what is no point of the curve"
     ((← (PublicKey.mk (changed me.publicKey.bytes 40)).seal info aad0 words).isNone && (← (PublicKey.mk .empty).seal info aad0 words).isNone)
   check "32 zero bytes, or 31, are no private key" ((PrivateKey.ofBytes? (ByteArray.mk (Array.replicate 32 0))).isNone && (PrivateKey.ofBytes? (skRm.extract 0 31)).isNone)
+  -- the order of P-256 (FIPS 186-4, D.1.2.3): a private key is a number below it
+  let below := "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc6325"
+  check "the order of P-256, and what is above it, are no private key"
+    ([below ++ "51", below ++ "52", String.join (List.replicate 32 "ff")].all fun x => (PrivateKey.ofBytes? (hex x)).isNone)
+  same "P-256: one below the order is a key, and its public key is the base point's, mirrored"
+    ((PrivateKey.ofBytes? (hex (below ++ "50"))).map (·.publicKey.bytes))
+    "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a"
   check "a key goes to the Keychain and back" ((PrivateKey.ofBytes? me.toBytes).any fun k => k.open info aad0 s == some words)
   let n1 ← SymmetricKey.random
   check "keys derived for two purposes differ, and one for the same purpose does not"

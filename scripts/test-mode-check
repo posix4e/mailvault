@@ -1,0 +1,43 @@
+#!/bin/bash
+# A Release build cannot be put in test mode. The app's test harness (a folder of its own, a vault it is told of, no
+# Keychain, lines it is told to act on: the MAILVAULT_TEST_* variables, app/App/Perform.lean) is compiled into every build
+# and switched on at run time only when the shell's `build` capability answers debug, which it does only in the Debug
+# configuration. So reading the binary proves nothing. This tries it: the Debug and the Release build of the same sources,
+# each installed fresh on a throwaway simulator and started with MAILVAULT_TEST_HOME set. The Debug build must make its
+# folder under that name, or the check would prove nothing; the Release build must not, and must make its ordinary one.
+#
+#   scripts/test-mode-check [--no-build]
+#
+# The builds are the ones scripts/journeys makes (the same id, never MailVault's; the same build folder), so after the
+# journeys the Debug build should need little and the Release one is the new work. That has not been measured: the
+# journeys build for one simulator and for testing, this builds for any simulator. --no-build takes both as they are.
+# LeanNative's test-mode-check does the launching, on a simulator it creates and deletes.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ $# -eq 0 ] || [ "$*" = --no-build ] || { echo "usage: scripts/test-mode-check [--no-build]" >&2; exit 2; }
+BUILD=1; [ "${1:-}" = --no-build ] && BUILD=0
+export APP_DIR="$ROOT/app" APP_ROOT=App SCHEME=MailVault MAILVAULT_BUNDLE_ID="${MAILVAULT_BUNDLE_ID:-example.mailvault-v3-try}"
+export UI_DEVICE_TYPE="${UI_DEVICE_TYPE:-iPhone 17 Pro}"
+# LeanNative's scripts come with the app's packages, which a first `lake build` fetches
+[ "$BUILD" = 0 ] || (cd "$APP_DIR" && lake build App >/dev/null)
+CI="$APP_DIR/.lake/packages/leannative/framework/native/ci"
+P="$APP_DIR/ios/build/DerivedData/Build/Products"
+DEBUG="$P/Debug-iphonesimulator/$SCHEME.app" RELEASE="$P/Release-iphonesimulator/$SCHEME.app"
+# build-ios would take these from the caller and put the builds elsewhere; this looks for them in one place
+unset OUT DERIVED_DATA IOS_DIR PROJECT BUILD_LOG PREPARE_ONLY
+if [ "$BUILD" = 1 ]; then
+  "$CI/build-ios" Debug iossim
+  "$CI/build-ios" Release iossim
+fi
+for app in "$DEBUG" "$RELEASE"; do
+  [ -f "$app/Info.plist" ] || { echo "test-mode-check: no build at $app" >&2; exit 2; }
+  id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+  [ "$id" = "$MAILVAULT_BUNDLE_ID" ] || { echo "test-mode-check: $app is a build of $id, not of $MAILVAULT_BUNDLE_ID" >&2; exit 2; }
+done
+# boot makes <Application Support>/<MAILVAULT_TEST_HOME>/mailvault-v3 in test mode, and <Application Support>/mailvault-v3
+# otherwise, before it looks for any key
+NAME=test-mode-check
+export TEST_MODE_ENV="MAILVAULT_TEST_HOME=$NAME"
+export TEST_MODE_MARKER="Library/Application Support/$NAME/mailvault-v3"
+export RELEASE_MARKER="Library/Application Support/mailvault-v3"
+"$CI/test-mode-check" "$RELEASE" "$DEBUG"

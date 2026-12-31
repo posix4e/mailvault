@@ -15,6 +15,7 @@
     "spec": "node scripts/spec-lint.mjs --write",
     "fold": "node --experimental-strip-types scripts/fold-table.mjs",
     "spec:lint": "node scripts/spec-lint.mjs",
+    "secrets:lint": "node scripts/secret-lint.mjs",
     "deploy:staging": "wrangler deploy --env staging"
   },
   "devDependencies": {

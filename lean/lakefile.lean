@@ -73,3 +73,21 @@ lean_exe searchtest where
 lean_exe bulktest where
   root := `BulkTest
   moreLinkArgs := (unsafe unsafeBaseIO (linkArgs.toBaseIO.map (·.toOption.getD #[])))
+
+/-- For `wipetest` alone: it reads this process's own memory. It is handed to that one program as an object, and is in
+no library, so `mvault` and the other tests never link it. -/
+target probe.o pkg : FilePath := do
+  let src ← inputTextFile <| pkg.dir / "native" / "probe.c"
+  let o := pkg.buildDir / "native" / "probe.o"
+  let lean ← getLeanIncludeDir
+  buildFileAfterDep o src fun f => do
+    createParentDirs o
+    proc { cmd := "xcrun", args := #["clang", "-O2", "-Wall", "-Wextra", "-Werror", "-target", "arm64-apple-macosx14.0",
+      "-I", lean.toString, "-c", f.toString, "-o", o.toString] }
+
+/-- What an operation on a passphrase, a kit or a key leaves in memory: `lake build wipetest`. It is no default target:
+a release builds every default target of this package, and has no use for a test that reads its own memory. -/
+lean_exe wipetest where
+  root := `WipeTest
+  moreLinkObjs := #[probe.o]
+  moreLinkArgs := (unsafe unsafeBaseIO (linkArgs.toBaseIO.map (·.toOption.getD #[])))

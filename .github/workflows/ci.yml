@@ -39,6 +39,7 @@ jobs:
       - run: npm ci
       - run: npm run guard
       - run: npm run spec:lint
+      - run: npm run secrets:lint
       - run: npm run typecheck
       - run: npm test
 
@@ -56,6 +57,7 @@ jobs:
       - run: npm ci
       - run: npm run guard
       - run: npm run spec:lint
+      - run: npm run secrets:lint
       - run: npm run typecheck
       - run: npm test
       - run: npx wrangler deploy --env staging --dry-run
@@ -81,12 +83,19 @@ jobs:
         working-directory: libs/cryptokit
       - run: lake build
         working-directory: lean
+      # Keys stay where they are wiped: the sources, and the C that Lean made of them (scripts/secret-lib.mjs).
+      - run: npm run secrets:lint -- --require cryptokit,lean
       - run: lean/.lake/build/bin/mvault selftest
       - run: lean/.lake/build/bin/invitetest
       - run: lean/.lake/build/bin/junktest
       - run: lean/.lake/build/bin/writetest
       - run: lean/.lake/build/bin/searchtest
       - run: lean/.lake/build/bin/bulktest
+      # What an operation on a passphrase, a kit or a key leaves in this process's memory, held against a table. It is
+      # no default target, so that a release does not build it.
+      - run: lake build wipetest
+        working-directory: lean
+      - run: lean/.lake/build/bin/wipetest
       - run: scripts/mvault-check
       # The import from v1 is tried only where migrate/build names a v1 commit: v1's history is not in this repository.
       - name: import-check
@@ -114,6 +123,7 @@ jobs:
       - run: npm ci
       - run: lake build apptest loadtest && .lake/build/bin/apptest
         working-directory: app-tests
+      - run: npm run secrets:lint -- --require cryptokit,app
       # Timings depend on how busy the runner is, so they are reported and do not fail the run; speed is checked by hand
       # on TestFlight builds.
       - name: loadtest (timings, not blocking)
@@ -128,6 +138,8 @@ jobs:
           name: features-page
           path: app/ios/build/features
           if-no-files-found: error
+      # A Release build started with test mode's environment must ignore it; the Debug build must not, or this proves nothing.
+      - run: scripts/test-mode-check
       - run: scripts/mac-check
 
   # The page of this push's journeys, public, on the features host. It is its own Worker of static files on a host of its
