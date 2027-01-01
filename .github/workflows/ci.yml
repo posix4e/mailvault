@@ -98,8 +98,9 @@ jobs:
           fi
 
   # The app: its core's tests, its Mac build tried with nobody there, and the journeys on throwaway simulators.
-  # The app's three long checks are a job each, so that they run at the same time on the laptop's runners, each in a
-  # checkout and a build folder of its own: the app's own tests and the iPhone's journeys, the iPad's journeys, the Mac.
+  # The app's long checks are a job each, so that they run at the same time on the laptop's four runners, each in a
+  # checkout and a build folder of its own: the app's own tests and half of the iPhone's journeys, the other half, the
+  # iPad's journeys, the Mac.
   app:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
@@ -120,10 +121,33 @@ jobs:
       - name: loadtest (timings, not blocking)
         run: .lake/build/bin/loadtest || echo "::warning::loadtest went over a time limit on this runner"
         working-directory: app-tests
-      - run: scripts/journeys
+      - run: scripts/journeys --half 1
       - uses: actions/upload-artifact@v4
         with:
-          name: journeys
+          name: journeys-1
+          # qa is links to the rest
+          path: |
+            app/ios/build/journeys
+            !app/ios/build/journeys/qa
+          if-no-files-found: error
+
+  app-2:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: laptop
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: scripts/journeys --half 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: journeys-2
           # qa is links to the rest
           path: |
             app/ios/build/journeys
@@ -166,13 +190,18 @@ jobs:
           node-version: 22
       - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
+      # the vault's tool and the app's packages, which the journeys fetch in their own jobs
+      - run: lake build mvault
+        working-directory: lean
+      - run: lake build journeys
+        working-directory: app
       - run: scripts/mac-check
 
   # What this build does, in the journeys' own words and pictures. All of the mail in it is made up.
   features-page:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
-    needs: [app, app-pad]
+    needs: [app, app-2, app-pad]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -183,13 +212,17 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          name: journeys
-          path: app/ios/build/journeys
+          name: journeys-1
+          path: app/ios/build/journeys-1
+      - uses: actions/download-artifact@v4
+        with:
+          name: journeys-2
+          path: app/ios/build/journeys-2
       - uses: actions/download-artifact@v4
         with:
           name: journeys-pad
           path: app/ios/build/journeys-pad
-      - run: node scripts/features-page.mjs app/ios/build/features
+      - run: node scripts/features-page.mjs app/ios/build/features app/ios/build/journeys-1 app/ios/build/journeys-2 app/ios/build/journeys-pad
       - uses: actions/upload-artifact@v4
         with:
           name: features-page
@@ -237,7 +270,7 @@ jobs:
 
   staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, mvault, app, app-pad, app-mac]
+    needs: [verify, mvault, app, app-2, app-pad, app-mac]
     runs-on: laptop
     timeout-minutes: 15
     # The environment holds staging's Cloudflare token. Whoever can deploy the Worker sees
