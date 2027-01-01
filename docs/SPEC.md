@@ -35,6 +35,7 @@ Phases finished: none
 | holds a device where MailVault is locked | see that there is new mail | open anything in the app or its files |
 | holds a device where it is unlocked | read everything, mark mail and send as the owner, until it is revoked; afterwards, read what it already had | revoke a device or make an assistant without Face ID, Touch ID or the passphrase; approve a request without Face ID, Touch ID or the device's passcode |
 | runs an assistant with `read` | read the mail the assistant asks for | send, delete, or change settings |
+| runs an assistant with `ask` | read the answers the owner allowed, and nothing else | open any mail by itself, or learn anything before the owner allows it |
 | writes mail to the owner | put words in front of the owner and their assistants, and an unanswered invitation in its message | make the vault send, delete or change a setting |
 
 An assistant that believes a hostile message can still misuse whatever the owner allowed it. That is
@@ -53,7 +54,8 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - For access: the locked keys, what checks each device's and assistant's credential, where devices are
   notified, and the Gmail credential, locked with a secret that is not in the stored data.
 - For the vault: the owner's addresses, domains and boxes; names of devices and
-  assistants and when they were seen; what each assistant did, to which item and when; its requests;
+  assistants and when they were seen; what each assistant did, to which item and when; for each request of
+  an assistant, when it came, how many queries it says it has, what became of it and on which device (its words are sealed);
   preferences; for each list, how much came, how many in a row were never opened, its newest message,
   until when it is muted, when and how the owner left it, whether the list took it and where its later mail
   goes; for each rule, where it sends mail, whether it covers a whole domain and when it was made; how many splits
@@ -625,7 +627,7 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 ## CLI: `mvault` and assistants
 
 - **CLI-01** `p2` Each assistant has a credential of its own, made by the owner, with only the abilities
-  they picked: `read`, `draft`, `act`. It is named in Settings and can be withdrawn there at once. What a
+  they picked: `read` or `ask`, `draft`, `act`. It is named in Settings and can be withdrawn there at once. What a
   withdrawn assistant held cannot open mail that arrives afterwards.
 - **CLI-02** `p2` The vault itself refuses whatever a credential does not allow, whichever program asks.
 - **CLI-03** `p4` With `read` an assistant can list, search and open mail, attachments, invitations and
@@ -667,6 +669,31 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - **CLI-18** `p9` A program on the owner's Mac can have an assistant's abilities as tools, over MCP: listing, searching,
   opening, drafting (also as an answer) and marking, each as CLI-02 to CLI-06 allow. It never runs as the owner, and no
   tool sends, or reads or writes a file on that Mac.
+- **CLI-19** `p9` An assistant made with `ask` instead of `read` holds no key to any mail, and the vault refuses it
+  every list, search and message. All it can read is an answer that one of the owner's devices made for it.
+- **CLI-20** `p9` Such an assistant asks with one query, or a batch of up to 20: the Inbox, a search, a message, an
+  attachment or the drafts. One request is one approval, and until the owner allows it the assistant gets nothing.
+- **CLI-21** `p9` A batch must say what the assistant is doing and why. `mvault`, the vault and the owner's device each
+  refuse a batch that does not, and the device never shows one.
+- **CLI-22** `p9` The request shows the assistant's name, its description, every query in words with the sender and
+  subject of a message it names (or that the device cannot find it), and what one of Apple's models makes of them: the
+  queries fit the description, do not fit it, or could not be checked. The model is shown the description and the
+  queries, never mail nor that sender and subject, and its word neither allows nor denies.
+- **CLI-23** `p9` A request pops up in MailVault on the device in use: one where the app is unlocked and in front, the
+  Mac as well as the phone. When no device is in use, none takes it up within ten seconds, or it still waits after
+  thirty, every device with notifications on is told "An assistant is asking" once, and tapping that opens it.
+- **CLI-24** `p9` Allow needs Face ID, Touch ID or the device's passcode, and asks once more when the model said the
+  queries do not fit; Deny is what Return and Escape choose. "Allow for 10 minutes" lets that one assistant's requests
+  through on that device without asking until then, or until the app is locked or closed, and says so while it lasts.
+- **CLI-25** `p9` A request that nobody allowed within two minutes is refused, and so is one that was allowed and not
+  answered in two more. The device that allows runs the queries and seals the answer to that assistant alone; it is
+  kept ten minutes.
+- **CLI-26** `p9` Each request is listed with what the assistant did (CLI-14): when, its description and queries,
+  whether it was allowed, denied or ran out, and on which device.
+- **CLI-27** `p9` An assistant may ask 200 times a day. After the owner denied three of its requests within ten minutes
+  it is refused until ten minutes after the last, and `mvault` tells it to stop asking and say so.
+- **CLI-28** `p9` An allowed batch has 75 seconds on the device. A search still running then answers with what it
+  found and says it is incomplete, and a query not yet begun says that it ran out of time.
 
 ## MIG: moving from v1
 
@@ -698,6 +725,7 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 | Text that is searchable | the first 4,096 characters, without quotes and signatures |
 | Text of a message in one `mvault` answer | 100,000 characters, then more on request |
 | Drafts from one assistant | 50 a day |
+| A request from an assistant | 20 queries; a description of 1,000 characters; the text of 10 messages in one query; 2 minutes to allow it and 75 seconds to run it; 200 requests a day from one assistant, and a pause of 10 minutes after 3 denials in 10 minutes |
 | Boxes | 50 |
 | Snooze | 5 years ahead |
 

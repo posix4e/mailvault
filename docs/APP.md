@@ -248,8 +248,20 @@ takes the app it archived out of macOS's list of apps again, since this laptop h
 
 A build no team has signed is given no Keychain, so in the plain check files stand in for it.
 
+## What an assistant asks
+
+`Model.request`, `askingSheet` and `trustBanner` in `View.lean`, `askVault`, `allowAsk` and `denyAsk` in `Perform.lean` (CLI-20 to CLI-26; the vault's side is "Asking" in [VAULT.md](VAULT.md)). The sheet is put on whatever screen is shown (`over`), and waits behind another sheet or question. One request is shown at a time, the oldest first.
+
+- **In use** is unlocked and in front: the scene is `active` (`Host.front`), and `inactive` or `background` end it (`Host.aside`, `Host.back`). While it lasts a loop posts `Host.pulse` every five seconds, which asks the vault what waits. Each minute's tick asks too, in front or not, so a Mac whose window is behind says "An assistant is asking" in its menu bar, and choosing that line opens the window.
+- **A tapped notice** that carries `ask` (`asking?`) asks the vault at once; on a locked device the unlocking does.
+- **Allow** runs `Client.Auth.authenticate` first, as removing a device does, then tells the vault, runs the queries with `Vault.Ask.fulfil` (never through the screen's own search, which the owner may be using) and sends the answer. The sheet says "Answering" meanwhile. Closing the sheet, Escape and Return are Deny. Deny is the first button and Allow cannot be chosen until the model has answered or failed: its answer changes the height of what is above the buttons, and on 2027-01-01 a journey's tap meant for Deny came down on Allow as it arrived.
+- **The model** is asked through `app.invoke` when the request comes up (`Cmd.judge`), off the main thread; the sheet shows a spinner until it answers or twenty seconds pass.
+- **A message a query names** is opened by `askVault` when the request first comes, once (`aboutsHere`), and its sender and subject stand under the query; `Cmd.judge` is given `Asking.queries` alone.
+- "What it did" lists each request with what became of it, its description and its queries in words.
+
 ## Not there yet
 
+- An assistant's request: a real verdict from Apple's models, which no simulator is sure to have, and the notice for it through Apple. On a phone with no passcode Allow cannot ask for the person, so a request can only be allowed with `mvault allow`. Whether a Mac's window that is behind another app's counts as `inactive` has not been seen.
 - Apple's own delivery of a notice, and a notice on a phone whose screen is locked. In a simulator, by hand on 2026-12-17 with what the vault would have sent: iOS asks only once the switch is on, the notice says "New mail", and a tap opens its message, also when the app was not running. No journey does this: the driver cannot press what is iOS's own.
 - Signing in to a deployed vault has been written and never seen to work.
 - On a Mac: notices, and the sign-in's way back from the browser. Both need MailVault's own id and Apple's signature, so only the TestFlight build can show them. Nor has anyone logged in to a Mac that starts it.

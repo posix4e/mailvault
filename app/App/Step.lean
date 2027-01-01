@@ -87,6 +87,24 @@ def fresh (m : Model) (gen : Nat) (s : Model → Step) : Step := if gen == m.gen
 /-- A message that came back, or that nobody knows of: its owner has to look at it. -/
 def unsent (m : Model) : Bool := m.papers.any fun p => !p.why.isEmpty || (match p.fate with | .unknown _ => true | _ => false)
 
+/-- How long "Allow for 10 minutes" lasts (CLI-24). -/
+def TRUST : Nat := 600000
+
+/-- The requests that wait. One is on the screen at a time, the oldest first, and only on an unlocked device; one of an
+assistant allowed for ten minutes is answered without asking (CLI-22, CLI-24). -/
+def asksNow (m : Model) (waiting : List Asking) : Step :=
+  let m := if m.trusted.any (fun (_, _, til) => til ≤ m.now) then { m with trusted := none } else m
+  let busy := m.request.any fun a => a.going || waiting.any (·.id == a.id)
+  if busy then (m, []) else
+  let m := match m.request with
+    | some a => { m with request := none, error := s!"What {a.name} asked was answered on another device, or waited too long." }
+    | none => m
+  match waiting with
+  | [] => (m, [])
+  | a :: _ =>
+    if m.trusted.any (·.1 == a.who) then ({ m with request := some { a with going := true } }, [.allow m.gen a false false])
+    else ({ m with request := some a }, [.judge a])
+
 def onHost (h : Host) (m : Model) : Step :=
   match h with
   | .booted idiom origin name me fixed nonce held counts prefs now zone =>
@@ -181,20 +199,35 @@ def onHost (h : Host) (m : Model) : Step :=
       tidy (m.setPaper p, [.keep [p]])
     | none => (m, [])
   | .signedIn => reach "signed in" { m with net := .ok, busy := "", error := "" }
-  | .tick now zone => let m := { m with now, zone }; if m.phase == .opened then reach "each minute" m else (m, [])
+  | .tick now zone =>
+    let m := { m with now, zone }
+    if m.phase == .opened then (let (m, cs) := reach "each minute" m; (m, cs ++ [.asks m.gen])) else (m, [])
   -- only the last one asked for: a try that was overtaken is none
   | .again gen tries => if gen == m.gen && tries == m.tries && m.net == .offline && m.phase == .opened then reach "back again" m else (m, [])
-  | .front now => let m := { m with now := max now m.now }; if m.phase == .opened then reach "opened" m else (m, [])
+  | .front now =>
+    let m := { m with now := max now m.now }
+    if m.phase == .opened then (let (m, cs) := reach "opened" m; (m, cs ++ [.presence true, .asks m.gen])) else (m, [.presence true])
+  | .aside => (m, [.presence false])
+  | .asks gen now waiting => fresh m gen fun m => asksNow { m with now := max now m.now } waiting
+  | .verdict id verdict reason => ({ m with request := m.request.map fun a => if a.id == id && a.verdict.isEmpty then { a with verdict, reason } else a }, [])
+  | .allowed gen id ten why => fresh m gen fun m =>
+    let a := m.request.filter (·.id == id)
+    let m := if a.isSome then { m with request := none } else m
+    if !why.isEmpty then ({ m with error := why }, [.asks m.gen]) else
+    ({ m with trusted := if ten then (a.map fun a => (a.who, a.name, m.now + TRUST)) <|> m.trusted else m.trusted }, [.asks m.gen])
+  | .pulse => if m.phase == .opened then (m, [.asks m.gen]) else (m, [])
+  | .askTapped => if m.phase == .opened then (m, [.asks m.gen]) else (m, [])
   -- a message waiting to be taken back goes now, if the system still lets it (SEND-10); what is being written is kept
   | .back =>
     let ps := m.papers.filter Paper.dirty
     let (m, cs) := due m none
-    (m, (if ps.isEmpty || m.phase != .opened then [] else [.keep ps]) ++ cs)
+    (m, (if ps.isEmpty || m.phase != .opened then [] else [.keep ps]) ++ cs ++ [.presence false])
   | .unlocked gen me held =>
     if gen != m.gen || m.phase == .opened then (m, []) else
     let m := { m with phase := .opened, passphrase := "", busy := "", error := "", me, held, opening := held.later > 0, net := .ok, listed := none, circle := none,
                       tried := held.ops.foldl (fun t o => t.insert o.id) m.tried }
-    seek (if held.seq == 0 then ({ m with fetching := true }, [.first m.gen]) else reach "unlocked" m)
+    let (m, cs) := seek (if held.seq == 0 then ({ m with fetching := true }, [.first m.gen]) else reach "unlocked" m)
+    (m, cs ++ [.asks m.gen])
   | .opened rows whole =>
     -- a locked device takes nothing in; rows of a vault that was left are not found and change nothing
     if m.phase != .opened then (m, []) else
@@ -347,6 +380,7 @@ def onHost (h : Host) (m : Model) : Step :=
     -- what needs the owner, where it can be put right
     | "status" =>
       let m := { m with mailboxes := false }
+      if m.request.isSome then (m, [.window]) else
       if m.net == .signIn then ({ m with page := .none }, [.window])
       else if unsent m then ({ m with page := .none, atDrafts := true, look := none }, [.window])
       else ({ m with page := .settings }, [.window])
@@ -776,6 +810,18 @@ def step (msg : Msg) (m : Model) : Step :=
   | .signOut => ({ clean m with me := "", notices := false, unshown := false, letters := true }, [.signOut m.me (m.net == .ok)])
   | .atLogin on => ({ m with ask := .none }, [.atLogin on])
   | .tellMe on => idle ({ m with busy := if on then "Turning notifications on" else "Turning notifications off", error := "" }, [.tellMe m.gen on])
+  | .askAllow ten => match m.request with
+    | some a =>
+      -- not before the model has answered, or was found to have no answer (CLI-22)
+      if a.going || a.verdict.isEmpty then (m, [])
+      -- a description a model says does not fit: once more, in other words (CLI-24)
+      else if a.verdict == "differs" && !a.sure then ({ m with request := some { a with sure := true } }, [])
+      else ({ m with request := some { a with going := true }, error := "" }, [.allow m.gen a true ten])
+    | none => (m, [])
+  | .askDeny => match m.request with
+    | some a => if a.going then (m, []) else ({ m with request := none }, [.deny m.gen a.id (if a.verdict.isEmpty then "none" else a.verdict), .asks m.gen])
+    | none => (m, [])
+  | .endTrust => ({ m with trusted := none }, [])
   | .revokeAsk id name => ({ m with ask := .revoke id name }, [])
   | .revoke => match m.ask with
     | .revoke id name => ({ m with ask := .none, busy := s!"Removing {name}" }, [.revoke m.gen id name])
@@ -810,6 +856,7 @@ def tested (what arg : String) (m : Model) : List Msg :=
 /-- What only the owner can put right, in a few words (WORK-02). Having no connection is not one: it mends itself. -/
 def needsOwner (m : Model) : Option String :=
   if m.phase != .opened then none
+  else if m.request.any (!·.going) then some "An assistant is asking"
   else if m.net == .signIn then some "Sign in again"
   else if (m.gmail.getD []).any (·.lapsed) then some "Gmail must be connected again"
   else if unsent m then some "A message was not sent"

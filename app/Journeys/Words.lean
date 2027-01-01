@@ -21,6 +21,9 @@ structure Phone where
   sendWaits : Option Nat := none
   /-- The file that choosing one gives: the system's own sheet cannot be tapped by a test. -/
   chooses : Option String := none
+  /-- Where the app asks for the person (Face ID, Touch ID, the passcode), the test stands for them: the system's own
+  sheet cannot be typed in by a test. -/
+  person : Bool := false
 
 /-- A running system with fifteen messages in it, and nobody else's. -/
 structure System where
@@ -36,6 +39,9 @@ structure System where
   regain : UI Unit := pure ()
   /-- The owner, at a Mac, with `mvault`: what it was told, and what it answered. -/
   owner : List String → IO String := fun _ => pure ""
+  /-- An assistant of this name, at that Mac, asks with `mvault --as NAME ask`, and waits for the owner: what it is
+  answered in the end comes from what this returns. -/
+  asker : String → List String → IO (IO String) := fun _ _ => pure (pure "")
   /-- What left the vault for other people, newest first, as they get it. -/
   outbox : IO String := pure ""
   /-- How the next message sent from the vault ends: refused, or with no answer. -/
