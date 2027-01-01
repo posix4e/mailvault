@@ -1,15 +1,16 @@
 import Journeys.Sorting
 
-/-! # Asking: an assistant that holds no key asks to read, and Alex allows it or not (CLI-19 to CLI-26) -/
+/-! # Asking: an assistant that holds no key asks to read or to have something done, and Alex allows it or not (CLI-19 to CLI-26, CLI-31, CLI-32) -/
 
 namespace Day
 open LeanNative LeanNative.Journey LeanNative.Journey.English
 
 def WHY := "Find the invoice the printers sent, to check its total"
+def DOING := "The invoice is checked: mark it done and thank the printers"
 
 def asking (start : IO System) : Journey :=
   journey "An assistant asks"
-    "Alex has an assistant, Dot, that holds no key to the mail. What Dot wants to read comes up on the phone in Alex's hand, with what it says it is doing; Alex allows one request, denies the next, and reads afterwards what it asked."
+    "Alex has an assistant, Dot, that holds no key to the mail. What Dot wants to read comes up on the phone in Alex's hand, with what it says it is doing; Alex allows one request, denies the next, lets it mark a message done and draft an answer, and reads afterwards what it asked."
     (slug := "asking")
   where
     let mail ← start
@@ -73,6 +74,34 @@ def asking (start : IO System) : Journey :=
       let said ← (← answer.get)
       expect ((said.splitOn "denied").length > 1 && (said.splitOn "\"answers\"").length == 1) s!"Dot was not told that it was denied: {said.take 400}"
 
+    step "Dot asks to have the invoice marked done and an answer to it drafted: the phone says 'This changes your mail', and once allowed shows '14 messages' [CLI-31, CLI-32]" do
+      let found ← mail.owner ["search", "invoice", "-n", "1"]
+      let id := (((found.splitOn "\"id\":\"")[1]?).map fun r => (r.splitOn "\"").headD "").getD ""
+      expect (id.length == 32) s!"mvault did not find the invoice: {found.take 300}"
+      let file := s!"{(← IO.getEnv "TMPDIR").getD "/tmp"}/mailvault-journey-answer.txt"
+      IO.FS.writeFile file "Thank you, the total is right.\n"
+      let unsaid ← (← mail.asker "Dot" ["--mark", s!"done={id}"])
+      expect ((unsaid.splitOn "bad-request").length > 1) s!"a request to mark that does not say why was not refused: {unsaid}"
+      answer.set (← mail.asker "Dot" ["--why", DOING, "--mark", s!"done={id}", "--draft", "--reply", id, "--body", file])
+      reads "Dot is asking" 40
+      reads DOING 10
+      reads s!"Mark one message done ({(id.take 8).toString}…)" 10
+      readsFrom s!"Write a draft that answers one message ({(id.take 8).toString}…)" 10
+      readsFrom "This changes your mail" 10
+      gone "Asking a model whether the description fits" 60
+      offers "Deny" 10
+      offersNo s!"Allow Dot for 10 minutes" 2
+      checkpoint "05-asked-to-do" "'Dot is asking' with 'Mark one message done' and 'This changes your mail'"
+      click (Find.id "ask-allow")
+      if (← state (Find.id "ask-allow-anyway")).present then click (Find.id "ask-allow-anyway")
+      gone "Dot is asking" 60
+      let said ← (← answer.get)
+      expect ((said.splitOn "\"operation\"").length > 1 && (said.splitOn "\"draft\"").length > 1) s!"Dot was not told what was done: {said.take 400}"
+      reads "14 messages" 60
+      let drafts ← mail.owner ["drafts"]
+      expect ((drafts.splitOn "Thank you, the total is right.").length > 1 && (drafts.splitOn ("Re: " ++ INVOICE)).length > 1) s!"no answer to the invoice waits in Drafts: {drafts.take 400}"
+      checkpoint "06-done" "The phone shows '14 messages'"
+
     step "What Dot asked is listed under 'What it did': 'Asked, and was answered: 2 queries' and 'Asked, and was denied: 1 query' [CLI-26]" do
       click "Settings"
       click (Find.id "devices")
@@ -81,7 +110,7 @@ def asking (start : IO System) : Journey :=
       reads "Asked, and was answered: 2 queries" 30
       reads "Asked, and was denied: 1 query" 10
       reads WHY 10
-      checkpoint "05-what-it-asked" "'Asked, and was answered: 2 queries' and 'Asked, and was denied: 1 query'"
+      checkpoint "07-what-it-asked" "'Asked, and was answered: 2 queries' and 'Asked, and was denied: 1 query'"
       -- the Mac's Keychain keeps nothing of this vault
       let said ← mail.owner ["devices"]
       let ids := (said.splitOn "{").filterMap fun p => if p.contains "\"name\":\"Dot\"" then ((p.splitOn "\"id\":\"")[1]?).map fun r => (r.splitOn "\"").headD "" else none

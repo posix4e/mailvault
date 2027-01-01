@@ -644,6 +644,25 @@ def openingTests : StateT S IO Unit := do
      (other.request.map (·.going)) == some false && allowing late.2 == [] && late.1.trusted.isNone)
   check "CLI-24: allowing for ten minutes ends when the device locks, or when Stop is chosen; and not being allowed leaves none"
     ((step .lock tm).1.trusted.isNone && (step .endTrust tm).1.trusted.isNone && (step (.host (.allowed m.gen q.id true "Not allowed: nothing was answered.")) tm0).1.trusted.isNone)
+  -- what an assistant asks to have done (CLI-31, CLI-32)
+  let doing : Asking := { q2 with id := hexId 903, queries := ["Mark one message done (3fa9c1d2…)"], abouts := ["From Maya <maya@press.example>: Proof pages"], changes := true }
+  let (dm, dcs) := step (.host (.asks m.gen (T0 + 60000) [doing])) tm
+  let dm' := (step (.host (.verdict doing.id "fits" "")) dm).1
+  check "CLI-32: a request that would do something is asked even of an assistant allowed for ten minutes, says that it changes mail, and cannot be allowed for ten minutes"
+    ((dm.request.map (·.going)) == some false && allowing dcs == [] && says dm' ["Dot is asking", "What it would run and do", "This changes your mail", "Mark one message done (3fa9c1d2…)", "From Maya <maya@press.example>: Proof pages"] &&
+     !says dm' ["Allow Dot for 10 minutes"] && allowing (step (.askAllow true) dm').2 == [(doing.id, true, false)])
+  check "CLI-31: once it was done the vault is asked what changed"
+    ((step (.host (.allowed m.gen doing.id false "")) (step (.askAllow false) dm').1).2.any fun c => match c with | .sync .. => true | _ => false)
+  let mark := Vault.Ask.Query.mark "done" (hexId 1) none
+  let wrote := Vault.Ask.Query.draft "" "" "" "Thank you." (some (hexId 1)) false
+  check "CLI-31: what would be done is a query like any other: it is said in words, names its message, and comes back from its JSON as it was"
+    (mark.inWords == s!"Mark one message done ({(hexId 1).take 8}…)" && (Vault.Ask.Query.mark "snooze" (hexId 1) (some 86400000)).inWords.endsWith ", until 1970-01-02 00:00 UTC" && mark.message? == some (hexId 1) &&
+     wrote.inWords.startsWith "Write a draft that answers one message" && wrote.inWords.endsWith "(10 characters; it waits in Drafts, and only you send it)" &&
+     [mark, wrote, .undo (hexId 2), .draft "a@b.example" "" "Hello" "Words" none false].all fun x => (Vault.Ask.Query.ofJson x.toJson).toOption == some x)
+  check "CLI-31: a request that would do something must say why, even when it is one; and it can expire, block, report or send nothing"
+    ((({ queries := [mark] } : Vault.Ask.Request).wrong.any (·.contains "says what it is doing")) && ({ why := "Clearing", queries := [mark] } : Vault.Ask.Request).wrong.isNone &&
+     ["expire", "junk", "block", "send", "restore"].all (fun w => (Vault.Ask.Query.mark w (hexId 1) none).wrong.isSome) && (Vault.Ask.Query.mark "snooze" (hexId 1) none).wrong.isSome &&
+     (Vault.Ask.Query.draft "" "" "" "Words" none false).wrong.isSome && (Vault.Ask.Query.draft "not an address" "" "" "Words" none false).wrong.isSome)
   let gonem := (step (.host (.asks m.gen (T0 + 2) [])) am).1
   check "CLI-25: a request that was answered elsewhere, or waited too long, leaves the screen and says so"
     (gonem.request.isNone && gonem.error == "What Dot asked was answered on another device, or waited too long." && (step (.host (.asks m.gen (T0 + 2) [])) gm).1.request.isSome)

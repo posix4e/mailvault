@@ -690,12 +690,12 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   kept ten minutes.
 - **CLI-26** `p9` Each request is listed with what the assistant did (CLI-14): when, its description and queries,
   whether it was allowed, denied or ran out, and on which device.
-- **CLI-27** `p9` An assistant may ask 200 times a day. After the owner denied three of its requests within ten minutes
-  it is refused until ten minutes after the last, and `mvault` tells it to stop asking and say so.
-- **CLI-28** `p9` An allowed batch has 75 seconds on the device. A search still running then answers with what it
-  found and says it is incomplete, and a query not yet begun says that it ran out of time.
+- **CLI-27** `p9` An assistant may ask 200 times a day. After the owner denied three of its requests within ten minutes it is refused until ten minutes after the last, and `mvault` tells it to stop asking and say so.
+- **CLI-28** `p9` An allowed batch has 75 seconds on the device. A search still running then answers with what it found and says it is incomplete, and a query not yet begun says that it ran out of time.
 - **CLI-29** `p9` The owner signs in to the vault from `mvault` itself, in the browser, as in the app, and the browser comes back to that Mac alone. What is kept is in its Keychain, opens no mail and renews itself; when it is over `mvault` says to sign in again, and `sign-in --off` forgets it.
 - **CLI-30** `p9` The Mac app from TestFlight carries `mvault`, in the App Sandbox as the app is. There it signs in and does all that needs no file of the owner's and no other program: an attachment goes to standard output, a draft's text and Gmail's client file come from standard input, and v1's import is not in it.
+- **CLI-31** `p9` An assistant that asks can also ask, in a request that says what it is doing and why, to have something done: one message marked done, to read, snoozed or kept, a mark of its own taken back, or a draft written, also as an answer. Nothing is changed until the owner allows it; then the device that allowed does it, as the owner's own, and the assistant is told what was done. It can ask to send, expire, block or report nothing (CLI-06).
+- **CLI-32** `p9` A request that would do something says so where the owner allows it, and is asked each time: "Allow for 10 minutes" is not offered for it and does not let it through.
 
 ## MIG: moving from v1
 

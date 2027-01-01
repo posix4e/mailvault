@@ -492,6 +492,31 @@ try:
     out = answered(p)
     check("a batch that is out of time is still answered: each query that had not begun says so, and to ask for it again",
           got["ok"] and "After revoking" in got["untrusted"]["about"][0] and out["ok"] and [a.get("error") for a in out["answers"]] == ["timed-out"] * 3 and "again" in out["answers"][0]["advice"], (got, out))
+
+    # what it asks to have done: nothing until the owner allows it, and then as the owner's own [CLI-31, CLI-32]
+    check("a request that would do something and does not say why is refused before anything is sent", d("ask", "--mark", f"done={fourth}")["error"] == "bad-request" and d("ask", "--why", "x", "--mark", f"expire={fourth}")["error"] == "bad-request" and asks() == [])
+    words_of = os.path.join(tempfile.mkdtemp(), "answer.txt")
+    with open(words_of, "w") as f: f.write("Thank you, that is clear.\n")
+    before = len(run("drafts", typed=[words])[0]["drafts"])
+    p = asking("--why", "Clearing what was dealt with, and thanking its sender", "--mark", f"done={fourth}", "--draft", "--reply", fourth, "--body", words_of)
+    w = waiting()
+    about = w[0].get("untrusted", {}).get("about", [])
+    check("the owner reads what would be done, in words, and whose message it is, and until then nothing is changed [CLI-31]",
+          w[0]["queries"][0] == f"Mark one message done ({fourth[:8]}…)" and w[0]["queries"][1].startswith(f"Write a draft that answers one message ({fourth[:8]}…)") and "only you send it" in w[0]["queries"][1]
+          and len(about) == 2 and all("After revoking" in x for x in about) and inbox()[0] == fourth and len(run("drafts", typed=[words])[0]["drafts"]) == before and p.poll() is None, w)
+    got, _ = run("allow", w[0]["id"], typed=[words])
+    out = answered(p)
+    done = out.get("answers", [{}, {}])
+    made = [x for x in run("drafts", typed=[words])[0]["drafts"] if x["id"] == done[1].get("draft")]
+    check("allowed, the message is marked and the draft is written, an answer with its words above what it quotes, and nothing is sent [CLI-31, CLI-06]",
+          got["ok"] and out["ok"] and done[0]["ok"] and len(done[0]["operation"]) == 32 and fourth not in inbox() and len(made) == 1 and made[0]["untrusted"]["text"].startswith("Thank you, that is clear.")
+          and "Re: After revoking" == made[0]["untrusted"]["subject"] and made[0]["state"] != "sent", (got, out, made))
+    p = asking("--why", "Putting it back as it was", "--undo", done[0].get("operation", ""))
+    w = waiting(); run("allow", w[0]["id"], typed=[words]); out = answered(p)
+    check("what it had done is taken back the same way, when the owner allows that", out["ok"] and out["answers"][0]["ok"] and inbox()[0] == fourth, out)
+    a_ = Tools(dot)
+    check("over MCP a query's kind may be mark, undo or draft, and one that is none of them is said", '"draft"' in json.dumps(a_.ask("tools/list")) and a_("ask_mail", why="x", queries=[{"kind": "send", "id": fourth}])["error"] == "bad-request")
+    a_.end()
     for _ in range(2):
         p = asking("--list"); w = waiting(); run("deny", w[0]["id"], typed=[words]); answered(p)
     out = d("ask", "--list")
@@ -560,7 +585,7 @@ try:
     check("what is stored is there to be searched", b"owner@example.com" in stored and len(stored) > 50000, len(stored))
     check("nothing that is stored holds a passphrase or a kit [KEY-05]", not any(x.encode() in stored for x in [old, new, words, kit, kit2, kit.replace("-", "")]))
     check("or a word of the mail", not any(x in stored for x in [b"First light", b"first words", b"maya@", b"See the file", b"JVBERi0", b"%PDF-1.4"]))
-    check("nor what an assistant asked, or why", not any(x in stored for x in [b"Finding what came", b"sum it up", b"revoking", b"what is written"]))
+    check("nor what an assistant asked, or why", not any(x in stored for x in [b"Finding what came", b"sum it up", b"revoking", b"what is written", b"Clearing what was", b"thanking its sender", b"Thank you, that is clear"]))
     check("nor whom a rule is for", not any(x in stored for x in [b"news@shop.example", b"promo.example"]))
 except Exception as e:
     check(f"ran to the end ({type(e).__name__}: {e})", False)

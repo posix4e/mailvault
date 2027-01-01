@@ -752,6 +752,9 @@ def ASKS_EVERY : UInt32 := 5000
 
 private def sessionOf (m : Mine) : Session := { credential := m.device.secret, ring := m.device.ring }
 
+/-- A time on this device's clock, as an answer's first line has it (SEND-01). -/
+private def dated (zone : Int) (t : Nat) : String := let c := civil zone t; s!"{c.date} {c.year} at {c.clock}"
+
 /-- Which requests wait. One that does not open, or is a batch that does not say what it is for, is denied here and
 never shown (CLI-21). Nothing is said when the vault cannot be reached: it is asked again soon. -/
 def askVault (fx : Fx) (gen : Nat) : IO Unit := do
@@ -784,7 +787,8 @@ def askVault (fx : Fx) (gen : Nat) : IO Unit := do
     for (w, r) in good do
       if (known.lookup w.id).isNone then known := (w.id, ← Vault.Ask.abouts s me r) :: known
     aboutsHere.set known
-    fx.post (.asks gen (← (now : IO _)) (good.map fun (w, r) => { id := w.id, who := w.who, name := w.name, why := r.why, queries := r.queries.map (·.inWords), abouts := (known.lookup w.id).getD [] }))
+    let zone ← (zoneAt fx : IO _)
+    fx.post (.asks gen (← (now : IO _)) (good.map fun (w, r) => { id := w.id, who := w.who, name := w.name, why := r.why, queries := r.queries.map (·.inWords (dated zone)), abouts := (known.lookup w.id).getD [], changes := r.changes }))
   discard <| IO.asTask (prio := .dedicated) do discard <| (try work.run catch _ => pure (.ok ()))
 
 /-- Allowed: the person first, unless this assistant is allowed for ten minutes; then the vault is told, so that one
@@ -803,7 +807,8 @@ def allowAsk (fx : Fx) (gen : Nat) (a : Asking) (person ten : Bool) : IO Unit :=
     let s ← server fx m.origin
     let me := sessionOf m
     Vault.Ask.decide s me a.id true (if a.verdict.isEmpty then "none" else a.verdict)
-    Vault.Ask.fulfil s me w r (← (zoneAt fx : IO _)) (← (now : IO _)) (← (shelf : IO _))
+    let zone ← (zoneAt fx : IO _)
+    Vault.Ask.fulfil s me w r zone (← (now : IO _)) (← (shelf : IO _)) (dated := dated zone)
   match ← (try work.run catch _ => pure (.error ⟨"failed", ""⟩)) with
   | .ok () => fx.post (.allowed gen a.id ten "")
   | .error f => said (match f.code with

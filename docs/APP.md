@@ -252,7 +252,7 @@ A build no team has signed is given no Keychain, so in the plain check files sta
 
 ## What an assistant asks
 
-`Model.request`, `askingSheet` and `trustBanner` in `View.lean`, `askVault`, `allowAsk` and `denyAsk` in `Perform.lean` (CLI-20 to CLI-26; the vault's side is "Asking" in [VAULT.md](VAULT.md)). The sheet is put on whatever screen is shown (`over`), and waits behind another sheet or question. One request is shown at a time, the oldest first.
+`Model.request`, `askingSheet` and `trustBanner` in `View.lean`, `askVault`, `allowAsk` and `denyAsk` in `Perform.lean` (CLI-20 to CLI-26; the vault's side is "Asking" in [VAULT.md](VAULT.md)). The sheet is put on whatever screen is shown (`over`), and waits behind another sheet or question. One request is shown at a time, the oldest first. One that would mark mail or write a draft says "This changes your mail", has no "Allow for 10 minutes", and once it is done the list is fetched again (CLI-31, CLI-32).
 
 - **In use** is unlocked and in front: the scene is `active` (`Host.front`), and `inactive` or `background` end it (`Host.aside`, `Host.back`). While it lasts a loop posts `Host.pulse` every five seconds, which asks the vault what waits. Each minute's tick asks too, in front or not, so a Mac whose window is behind says "An assistant is asking" in its menu bar, and choosing that line opens the window.
 - **A tapped notice** that carries `ask` (`asking?`) asks the vault at once; on a locked device the unlocking does.

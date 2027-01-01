@@ -102,7 +102,8 @@ def asksNow (m : Model) (waiting : List Asking) : Step :=
   match waiting with
   | [] => (m, [])
   | a :: _ =>
-    if m.trusted.any (·.1 == a.who) then ({ m with request := some { a with going := true } }, [.allow m.gen a false false])
+    -- one that would do something is asked each time (CLI-32)
+    if !a.changes && m.trusted.any (·.1 == a.who) then ({ m with request := some { a with going := true } }, [.allow m.gen a false false])
     else ({ m with request := some a }, [.judge a])
 
 def onHost (h : Host) (m : Model) : Step :=
@@ -214,7 +215,9 @@ def onHost (h : Host) (m : Model) : Step :=
     let a := m.request.filter (·.id == id)
     let m := if a.isSome then { m with request := none } else m
     if !why.isEmpty then ({ m with error := why }, [.asks m.gen]) else
-    ({ m with trusted := if ten then (a.map fun a => (a.who, a.name, m.now + TRUST)) <|> m.trusted else m.trusted }, [.asks m.gen])
+    let m := { m with trusted := if ten then (a.map fun a => (a.who, a.name, m.now + TRUST)) <|> m.trusted else m.trusted }
+    -- what it had done is shown: the vault is asked for what changed (CLI-31)
+    if a.any (·.changes) then (let (m, cs) := reach "an assistant's request was done" m; (m, cs ++ [.asks m.gen])) else (m, [.asks m.gen])
   | .pulse => if m.phase == .opened then (m, [.asks m.gen]) else (m, [])
   | .askTapped => if m.phase == .opened then (m, [.asks m.gen]) else (m, [])
   -- a message waiting to be taken back goes now, if the system still lets it (SEND-10); what is being written is kept
@@ -816,7 +819,7 @@ def step (msg : Msg) (m : Model) : Step :=
       if a.going || a.verdict.isEmpty then (m, [])
       -- a description a model says does not fit: once more, in other words (CLI-24)
       else if a.verdict == "differs" && !a.sure then ({ m with request := some { a with sure := true } }, [])
-      else ({ m with request := some { a with going := true }, error := "" }, [.allow m.gen a true ten])
+      else ({ m with request := some { a with going := true }, error := "" }, [.allow m.gen a true (ten && !a.changes)])
     | none => (m, [])
   | .askDeny => match m.request with
     | some a => if a.going then (m, []) else ({ m with request := none }, [.deny m.gen a.id (if a.verdict.isEmpty then "none" else a.verdict), .asks m.gen])
