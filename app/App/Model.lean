@@ -202,6 +202,7 @@ structure Deed where
   /-- A request (CLI-26): what it said it was doing, and each query in words. -/
   why : String := ""
   queries : List String := []
+  abouts : List String := []
   deriving BEq, Repr, Inhabited
 
 /-- What an assistant asks to be allowed (CLI-20): who it is, what it says it is doing and why, each query in words, and
@@ -212,6 +213,9 @@ structure Asking where
   name : String
   why : String
   queries : List String
+  /-- Beside each query that names a message: whose it is and its subject, as this device opened it, or that it cannot
+  find it; "" for the others. Mail's words: the owner reads them, and no model is shown them (CLI-22). -/
+  abouts : List String := []
   /-- "": a model is being asked. `fits`, `differs`, `unsure`; `none`: it could not be checked (CLI-22). -/
   verdict : String := ""
   reason : String := ""

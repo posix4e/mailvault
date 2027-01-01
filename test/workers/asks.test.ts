@@ -2,7 +2,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { api, ROUTES } from "../../src/api";
-import { KEPT, TAKE_UP, WAIT } from "../../src/ask/asks";
+import { DENIED_WITHIN, KEPT, MOST_A_DAY, MOST_DENIED, TAKE_UP, TELL_ALL, WAIT } from "../../src/ask/asks";
 import { tick } from "../../src/jobs/tick";
 import { ASKING, payload } from "../../src/notify/apple";
 import { importPublicKey, seal } from "../../src/seal/hpke";
@@ -118,7 +118,7 @@ describe("an assistant that asks", () => {
     expect((await env.DB.prepare("SELECT count(*) AS n FROM asks").first<{ n: number }>())!.n).toBe(2);
   });
 
-  it("CLI-23: a device in use is left to take a request up, and when none does in ten seconds, or none is in use, every device with notices on is told only that an assistant is asking", async () => {
+  it("CLI-23: a device in use is left to take a request up; when none does in ten seconds, none is in use, or it still waits after thirty, every device with notices on is told once, and only that an assistant is asking", async () => {
     const pad = (await enrol("passphrase", v.words, "Pad")).device;
     await v.phone.ask("POST", "/api/notify", { token: "ab".repeat(32), gateway: "production" });
     await pad.ask("POST", "/api/notify", { token: "cd".repeat(32), gateway: "production" });
@@ -141,12 +141,17 @@ describe("an assistant that asks", () => {
     expect([await state(b.id, T0 + 2000 + TAKE_UP), (await notices()).length]).toEqual(["pending", 2]);
     await env.DB.prepare("DELETE FROM notices").run();
     expect([await state(b.id, T0 + 2000 + TAKE_UP + 2000), await notices()]).toEqual(["pending", []]);
-    // one that a device in use did take up is told to nobody
+    // one that a device in use did take up is left to it at first; still waiting after thirty seconds, it is told to
+    // all, once: a device left open with nobody at it is in use as far as the vault can tell
     await pad.ask("GET", "/api/asks?front=1", undefined, owner, T0 + 200_000);
     const c = await request({});
     await asks(T0 + 201_000)(c);
     expect((await pad.ask("GET", "/api/asks?front=1", undefined, owner, T0 + 203_000)).asks.map((x: { id: string }) => x.id)).toEqual([c.id]);
     expect([await state(c.id, T0 + 201_000 + TAKE_UP + 5000), await notices()]).toEqual(["pending", []]);
+    expect([await state(c.id, T0 + 201_000 + TELL_ALL - 1), await notices()]).toEqual(["pending", []]);
+    expect([await state(c.id, T0 + 201_000 + TELL_ALL), (await notices()).length]).toEqual(["pending", 2]);
+    await env.DB.prepare("DELETE FROM notices").run();
+    expect([await state(c.id, T0 + 201_000 + TELL_ALL + 5000), await notices()]).toEqual(["pending", []]);
     // a device that only fetched in the background, or went aside, is not in use
     await pad.ask("GET", "/api/asks?front=0", undefined, owner, T0 + 400_000);
     await v.phone.ask("GET", "/api/asks", undefined, owner, T0 + 400_000);
@@ -167,6 +172,32 @@ describe("an assistant that asks", () => {
     expect(await fetched(r.id, T0 + 5)).toEqual(new Uint8Array([7]));
     expect((await decide(hex(), true, T0)).status).toBe(404);
     expect((await decide(r.id, true, T0, v.phone, "certainly")).status).toBe(400);
+  });
+
+  it("after three denials in ten minutes an assistant is refused until ten minutes after the last, and another assistant is not; and it may ask 200 times a day [CLI-27]", async () => {
+    const duet = await assistant("Duet", "ask");
+    for (let i = 0; i < MOST_DENIED; i++) {
+      const r = await request({});
+      expect(await asks(T0 + i * 1000)(r)).toMatchObject({ ok: true });
+      expect((await decide(r.id, false, T0 + i * 1000 + 1)).ok).toBe(true);
+    }
+    const last = T0 + (MOST_DENIED - 1) * 1000 + 1;
+    expect(await asks(last + 1)(await request({}))).toMatchObject({ status: 429, error: "wait" });
+    expect(await asks(last + DENIED_WITHIN - 1)(await request({}))).toMatchObject({ status: 429, error: "wait" });
+    expect((await v.phone.ask("GET", "/api/asks", undefined, owner, last + 2)).asks).toEqual([]);
+    expect(await asks(last + 1, duet)({ ...(await request({})) })).toMatchObject({ ok: true });
+    const again = await request({});
+    expect(await asks(last + DENIED_WITHIN)(again)).toMatchObject({ ok: true });
+    // allowed ones do not count against it, and two denials are not three
+    expect((await decide(again.id, true, last + DENIED_WITHIN + 1)).ok).toBe(true);
+    // a day's worth: the rows are written as the vault would have, each answered long ago
+    const day = T0 + 10 * 86_400_000;
+    const rows = Array.from({ length: MOST_A_DAY }, (_, i) => env.DB.prepare("INSERT INTO asks (id, who, at, epoch, sealed, queries, described, state, by, decided_at) VALUES (?1, ?2, ?3, 1, x'00', 1, 0, 'claimed', ?4, ?3)").bind(hex(), dot.id, day + i, v.phone.id));
+    await env.DB.batch(rows.slice(0, MOST_A_DAY - 1));
+    expect(await asks(day + 1000)(await request({}))).toMatchObject({ ok: true });
+    expect(await asks(day + 2000)(await request({}))).toMatchObject({ status: 429, error: "too-many-today" });
+    expect(await asks(day + 2000, duet)(await request({}))).toMatchObject({ ok: true });
+    expect(await asks(day + 86_400_000 + 1001)(await request({}))).toMatchObject({ ok: true });
   });
 
   it("CLI-25: what nobody allowed in two minutes is refused, what was allowed and not answered in two more as well, and an answer is kept ten minutes", async () => {

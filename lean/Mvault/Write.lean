@@ -108,14 +108,22 @@ def did (s : Server) (o : Options) (name : String) : Ask Json := do
   let some h := (← holders s me.credential).2.find? fun h => h.kind == "assistant" && (h.name == name || h.id == name) | fail "unknown" "There is no such assistant. `mvault devices` lists them."
   let j ← s.json "GET" s!"/api/did?who={h.id}" me.credential
   -- what it asked to read, opened here: its words are sealed at the vault (CLI-26)
-  let asked := ((j.getObjValAs? (List Json) "asked").toOption.getD []).map fun a =>
+  let mut asked := #[]
+  -- whose message a query names, opened here; at most fifty of them are looked up
+  let mut looked := 0
+  for a in (j.getObjValAs? (List Json) "asked").toOption.getD [] do
     let opened := do
       let id ← (a.getObjValAs? String "id").toOption
       Ask.openRequest me.ring id (← (a.getObjValAs? Nat "epoch").toOption) (← ofBase64? (← (a.getObjValAs? String "sealed").toOption))
-    Json.mkObj <| (["id", "at", "state", "by", "verdict"].filterMap fun k => (a.getObjVal? k).toOption.map (k, ·)) ++ match opened with
-      | some r => [("why", Json.str r.why), ("queries", toJson (r.queries.map (·.inWords)))]
-      | none => [("error", Json.str "could-not-be-opened")]
-  return j.setObjVal! "asked" (Json.arr asked.toArray)
+    let words ← match opened with
+      | some r => do
+        let names := (r.queries.filter (·.message?.isSome)).length
+        let abouts ← if names > 0 && looked + names ≤ 50 then Ask.abouts s me r else pure []
+        looked := looked + names
+        pure ([("why", Json.str r.why), ("queries", toJson (r.queries.map (·.inWords)))] ++ (if abouts.all (·.isEmpty) then [] else [("untrusted", Json.mkObj [("about", toJson abouts)])]))
+      | none => pure [("error", Json.str "could-not-be-opened")]
+    asked := asked.push (Json.mkObj <| (["id", "at", "state", "by", "verdict"].filterMap fun k => (a.getObjVal? k).toOption.map (k, ·)) ++ words)
+  return j.setObjVal! "asked" (Json.arr asked)
 
 /-! ## Sending
 

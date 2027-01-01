@@ -13,6 +13,12 @@ def wide (m : Model) : Bool := m.idiom != "phone"
 def here (m : Model) : String := if m.idiom == "mac" then "this Mac" else if m.idiom == "pad" then "this iPad" else "this iPhone"
 def some' (c : Bool) (h : H) : List H := if c then [h] else []
 def idle (m : Model) : Bool := m.busy.isEmpty
+/-- Each query in words, and under one that names a message whose it is and its subject (CLI-22). -/
+def queryLines (queries abouts : List String) (style : TextStyle) : List H :=
+  (List.range queries.length).zip queries |>.map fun (i, q) => match abouts[i]? with
+    | some a => if a.isEmpty then .text q style else .col [ .text q style, quiet (.text a .footnote) ]
+    | none => .text q style
+
 /-- Single-letter keys, unless they are off on this device (QCK-01). A key without ⌘ or ⌃ is the field's while one is
 typed in, so a letter never acts then (QCK-02). -/
 def letters (m : Model) (ks : List String) : List String := if m.letters then ks else []
@@ -612,7 +618,7 @@ def didView (m : Model) : H :=
       | none => if m.error.isEmpty then .progress "Asking the vault" else .identified "error" (Html.tone .negative (.text m.error .footnote))
       | some [] => .empty "It has done nothing yet" "sparkles" "Reading is not written down; what it asked to read is." []
       | some ds => .list [ .section "" "The newest 200. Reading is not written down; what it asked to read is." (ds.map fun d => .col ([ .text (deedText m d) .body ] ++
-        some' (!d.why.isEmpty) (.text d.why .footnote) ++ d.queries.map (fun q => quiet (.text q .caption)) ++ [ quiet (.text (longTime m.zone d.at') .caption) ])) ] ]
+        some' (!d.why.isEmpty) (.text d.why .footnote) ++ (queryLines d.queries d.abouts .caption).map quiet ++ [ quiet (.text (longTime m.zone d.at') .caption) ])) ] ]
     (largeTitle := false) (depth := 3)
 
 def syncsView (m : Model) : H :=
@@ -662,7 +668,7 @@ def askingSheet (m : Model) : H :=
     .sheet s!"{a.name} is asking" (if a.going then none else some .askDeny)
       [ .list
         [ .section "What it says it is doing" "" [ .identified "ask-why" (.text (if a.why.isEmpty then "It gave no description: it is one query." else a.why) .body) ],
-          .section "What it would run" "It gets the answer, and nothing else. It holds no key to your mail." (a.queries.map fun q => .text q .body),
+          .section "What it would run" "It gets the answer, and nothing else. It holds no key to your mail." (queryLines a.queries a.abouts .body),
           .section "Checked by a model" "The model was shown the two parts above and no mail. The assistant wrote both, so this is advice."
             ([ .identified "ask-verdict" (if a.verdict.isEmpty then .progress (verdictText a) else if a.verdict == "differs" then Html.tone .negative (.text (verdictText a) .body) else .text (verdictText a) .body) ] ++
              some' (!a.reason.isEmpty) (quiet (.text a.reason .footnote))),

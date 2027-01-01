@@ -675,12 +675,13 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   attachment or the drafts. One request is one approval, and until the owner allows it the assistant gets nothing.
 - **CLI-21** `p9` A batch must say what the assistant is doing and why. `mvault`, the vault and the owner's device each
   refuse a batch that does not, and the device never shows one.
-- **CLI-22** `p9` The request shows the assistant's name, its description and every query in words, and what one of
-  Apple's models makes of them: the queries fit the description, do not fit it, or could not be checked. The model is
-  shown the description and the queries and never mail, and its word neither allows nor denies.
+- **CLI-22** `p9` The request shows the assistant's name, its description, every query in words with the sender and
+  subject of a message it names (or that the device cannot find it), and what one of Apple's models makes of them: the
+  queries fit the description, do not fit it, or could not be checked. The model is shown the description and the
+  queries, never mail nor that sender and subject, and its word neither allows nor denies.
 - **CLI-23** `p9` A request pops up in MailVault on the device in use: one where the app is unlocked and in front, the
-  Mac as well as the phone. When no device is in use, or none takes it up within ten seconds, every device with
-  notifications on is told "An assistant is asking", and tapping that opens the request after any unlock.
+  Mac as well as the phone. When no device is in use, none takes it up within ten seconds, or it still waits after
+  thirty, every device with notifications on is told "An assistant is asking" once, and tapping that opens it.
 - **CLI-24** `p9` Allow needs Face ID, Touch ID or the device's passcode, and asks once more when the model said the
   queries do not fit; Deny is what Return and Escape choose. "Allow for 10 minutes" lets that one assistant's requests
   through on that device without asking until then, or until the app is locked or closed, and says so while it lasts.
@@ -689,6 +690,10 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   kept ten minutes.
 - **CLI-26** `p9` Each request is listed with what the assistant did (CLI-14): when, its description and queries,
   whether it was allowed, denied or ran out, and on which device.
+- **CLI-27** `p9` An assistant may ask 200 times a day. After the owner denied three of its requests within ten minutes
+  it is refused until ten minutes after the last, and `mvault` tells it to stop asking and say so.
+- **CLI-28** `p9` An allowed batch has 75 seconds on the device. A search still running then answers with what it
+  found and says it is incomplete, and a query not yet begun says that it ran out of time.
 
 ## MIG: moving from v1
 
@@ -720,7 +725,7 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 | Text that is searchable | the first 4,096 characters, without quotes and signatures |
 | Text of a message in one `mvault` answer | 100,000 characters, then more on request |
 | Drafts from one assistant | 50 a day |
-| A request from an assistant | 20 queries; a description of 1,000 characters; the text of 10 messages in one query; 2 minutes to allow it |
+| A request from an assistant | 20 queries; a description of 1,000 characters; the text of 10 messages in one query; 2 minutes to allow it and 75 seconds to run it; 200 requests a day from one assistant, and a pause of 10 minutes after 3 denials in 10 minutes |
 | Boxes | 50 |
 | Snooze | 5 years ahead |
 

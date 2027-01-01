@@ -1,6 +1,7 @@
 import App.View
 import App.Letter
 import App.Access
+import App.Judge
 import Desk
 import BulkTest
 import QuickTest
@@ -615,6 +616,11 @@ def openingTests : StateT S IO Unit := do
   check "CLI-22: a locked device shows no request and allows none"
     ((step (.host (.asks m.gen T0 [q])) { m with phase := .locked }).1.request.isNone && (step (.host (.asks (m.gen + 1) T0 [q])) m).1.request.isNone)
   let allowing (cs : List Cmd) := cs.filterMap fun c => match c with | .allow _ a person ten => some (a.id, person, ten) | _ => none
+  let named : Asking := { q with id := hexId 902, queries := ["Read one message (3fa9c1d2…)", "Attachment 1 of one message (77aa01bc…)", "The drafts, with their text"], abouts := ["From Maya <maya@press.example>: Proof pages", "This device cannot find or open that message.", ""] }
+  let (nm0, ncs0) := step (.host (.asks m.gen (T0 + 1) [named])) m
+  check "CLI-22: a query that names a message shows its sender and subject, or that this device cannot find it; the model is asked with the queries' words alone"
+    (says nm0 ["Read one message (3fa9c1d2…)", "From Maya <maya@press.example>: Proof pages", "This device cannot find or open that message."] &&
+     ncs0.any fun c => match c with | .judge a => (MV.Judge.checkRequest a.why a.queries).compress.contains "3fa9c1d2" && !(MV.Judge.checkRequest a.why a.queries).compress.contains "Maya" && !(MV.Judge.checkRequest a.why a.queries).compress.contains "Proof pages" | _ => false)
   check "CLI-24: nothing is allowed before the model has answered; it can be denied at once"
     ((step (.askAllow false) am).2.isEmpty && (step (.askAllow true) am).2.isEmpty && (step .askDeny am).1.request.isNone)
   let (gm, gcs) := step (.askAllow false) (verdict "fits")

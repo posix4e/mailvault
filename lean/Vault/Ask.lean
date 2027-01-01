@@ -24,6 +24,9 @@ def TEXT_LIMIT : Nat := 100000
 def CHUNK : Nat := 256 * 1024
 /-- A whole answer, before it is sealed. What does not fit says so in its own place. -/
 def MOST_ANSWER : Nat := 4 * 1024 * 1024
+/-- How long an allowed request may run on the device, in milliseconds: well inside the two minutes after which the
+vault takes no answer, so that what was found by then still reaches the assistant (CLI-28). -/
+def RUN : Nat := 75000
 
 inductive Query where
   /-- The newest in the Inbox. `text`: each with what it says. -/
@@ -122,6 +125,14 @@ def Query.inWords : Query → String
   | .open id => s!"Read one message ({short id})"
   | .attachment id p o => s!"Attachment {p} of one message ({short id})" ++ (if o > 0 then s!", from byte {o}" else "")
   | .drafts => "The drafts, with their text"
+
+/-- The message a query names, if it names one. -/
+def Query.message? : Query → Option String
+  | .open id => some id
+  | .attachment id _ _ => some id
+  | _ => none
+
+def NOT_FOUND : String := "This device cannot find or open that message."
 
 /-! ## Sealed -/
 
@@ -228,13 +239,47 @@ def Query.run (s : Server) (me : Session) (zone : Int) (now : Nat) (shelf : Shel
   | .attachment id p o => attached s me id p o
   | .drafts => drafted s me
 
+/-- Whose message a query names, and its subject, opened here for the owner to read beside the query before allowing
+it (CLI-22); "" for a query that names none. These are mail's words: they are shown to the owner and to nobody else,
+never to a model and never to the assistant. -/
+def about (s : Server) (me : Session) (q : Query) : Ask String := do
+  let some id := q.message? | return ""
+  try
+    let u := ((← shown id (← opening s me id)).getObjVal? "untrusted").toOption.getD .null
+    let part (k missing : String) : String := match (u.getObjValAs? String k).toOption with
+      | some v => if v.trimAscii.toString.isEmpty then missing else (v.take 120).toString
+      | _ => missing
+    return s!"From {part "from" "(nobody named)"}: {part "subject" "(no subject)"}"
+  catch _ => return NOT_FOUND
+
+/-- `about` for each query of a request, in order. A message named twice is opened once. -/
+def abouts (s : Server) (me : Session) (r : Request) : Ask (List String) := do
+  let mut known : List (String × String) := []
+  let mut out := #[]
+  for q in r.queries do
+    match q.message? with
+    | none => out := out.push ""
+    | some id => match known.lookup id with
+      | some a => out := out.push a
+      | none =>
+        let a ← about s me q
+        known := (id, a) :: known
+        out := out.push a
+  return out.toList
+
 /-- Every query of an allowed request, in order, each with its own answer or its own refusal: one that fails does not
-take the others with it. `told` says whether a search goes on. The caller has checked `wrong`. -/
-def answerOf (s : Server) (me : Session) (zone : Int) (now : Nat) (r : Request) (shelf : Shelf := {}) (told : Progress → IO Bool := fun _ => pure true) : Ask Json := do
+take the others with it. The whole of it has `within` milliseconds: a search still running then stops and says
+`incomplete`, as any search that did not look through everything does, and a query not yet begun is refused with
+`timed-out` (CLI-28). `told` may stop a search sooner. The caller has checked `wrong`. -/
+def answerOf (s : Server) (me : Session) (zone : Int) (now : Nat) (r : Request) (shelf : Shelf := {}) (told : Progress → IO Bool := fun _ => pure true) (within : Nat := RUN) : Ask Json := do
+  let end' := (← (IO.monoMsNow : IO _)) + within
+  let inTime : IO Bool := do return (← IO.monoMsNow) < end'
   let mut out : Array Json := #[]
   let mut size := 0
   for q in r.queries do
-    let one ← try q.run s me zone now shelf told catch f => pure (Json.mkObj [("ok", false), ("error", f.code), ("advice", f.advice)])
+    let one ← if !(← (inTime : IO _)) then
+        pure (Json.mkObj [("ok", false), ("error", "timed-out"), ("advice", "The owner allowed this, and the time their device gives one request ran out before this query began. Ask for it again, by itself.")])
+      else try q.run s me zone now shelf (fun p => do if ← inTime then told p else pure false) catch f => pure (Json.mkObj [("ok", false), ("error", f.code), ("advice", f.advice)])
     let n := one.compress.utf8ByteSize
     if size + n > MOST_ANSWER then
       out := out.push (Json.mkObj [("ok", false), ("error", "too-large"), ("advice", "This answer would not fit with the others. Ask for it by itself, or for less.")])
@@ -270,8 +315,8 @@ def decide (s : Server) (me : Session) (id : String) (allow : Bool) (verdict : S
   discard <| s.json "POST" "/api/asks/decide" me.credential (Json.mkObj [("id", id), ("allow", allow), ("verdict", verdict)])
 
 /-- Runs an allowed request and sends its answer, sealed to the assistant that asked (CLI-25). -/
-def fulfil (s : Server) (me : Session) (w : Waiting) (r : Request) (zone : Int) (now : Nat) (shelf : Shelf := {}) : Ask Unit := do
-  let answer ← answerOf s me zone now r shelf
+def fulfil (s : Server) (me : Session) (w : Waiting) (r : Request) (zone : Int) (now : Nat) (shelf : Shelf := {}) (within : Nat := RUN) : Ask Unit := do
+  let answer ← answerOf s me zone now r shelf (within := min within RUN)
   let some sealed ← (sealAnswer w.pub w.id w.who answer : IO _) | fail "unavailable" "The answer could not be sealed."
   discard <| s.raw "POST" s!"/api/answers?id={w.id}" me.credential none #[] sealed
 

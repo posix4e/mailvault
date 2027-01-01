@@ -256,6 +256,7 @@ A build no team has signed is given no Keychain, so in the plain check files sta
 - **A tapped notice** that carries `ask` (`asking?`) asks the vault at once; on a locked device the unlocking does.
 - **Allow** runs `Client.Auth.authenticate` first, as removing a device does, then tells the vault, runs the queries with `Vault.Ask.fulfil` (never through the screen's own search, which the owner may be using) and sends the answer. The sheet says "Answering" meanwhile. Closing the sheet, Escape and Return are Deny. Deny is the first button and Allow cannot be chosen until the model has answered or failed: its answer changes the height of what is above the buttons, and on 2027-01-01 a journey's tap meant for Deny came down on Allow as it arrived.
 - **The model** is asked through `app.invoke` when the request comes up (`Cmd.judge`), off the main thread; the sheet shows a spinner until it answers or twenty seconds pass.
+- **A message a query names** is opened by `askVault` when the request first comes, once (`aboutsHere`), and its sender and subject stand under the query; `Cmd.judge` is given `Asking.queries` alone.
 - "What it did" lists each request with what became of it, its description and its queries in words.
 
 ## Not there yet

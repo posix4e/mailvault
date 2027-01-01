@@ -72,7 +72,7 @@ const STATUS: Record<string, number> = {
   // Gmail's: Google refused the code or the grant, or did not answer; the account signed in is not the one asked for.
   refused: 422, scope: 422, later: 503, "wrong-account": 409, reconnect: 409, gone: 404, "not-configured": 409,
   // Writing: src/send.
-  undescribed: 400, changed: 409, already: 409, "too-large": 413, "cannot-send-as": 403, "file-missing": 409, shared: 409, own: 409, "not-mine": 409, "too-many": 409, unavailable: 503,
+  undescribed: 400, changed: 409, already: 409, "too-large": 413, "cannot-send-as": 403, "file-missing": 409, shared: 409, own: 409, "not-mine": 409, "too-many": 409, "too-many-today": 429, unavailable: 503,
 };
 const said = (r: object & ({ ok: true } | { ok: false; error: string })): Response => json(r, r.ok ? 200 : (STATUS[r.error] ?? 400));
 

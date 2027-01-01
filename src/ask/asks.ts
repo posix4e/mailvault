@@ -11,6 +11,15 @@ export const KEPT = 600_000;
 /** A device that asked this lately is in use; and how long one of them has to take a request up before all are told (CLI-23). */
 export const IN_USE = 15_000;
 export const TAKE_UP = 10_000;
+/** One that still waits this long after it was asked is told to every device, whoever took it up: a device left open
+    and in front, with nobody at it, is in use as far as the vault can tell (CLI-23). */
+export const TELL_ALL = 30_000;
+/** The most one assistant may ask in a day; and after so many denials within `DENIED_WITHIN`, it is refused until that
+    long after the last of them (CLI-27). */
+export const MOST_A_DAY = 200;
+export const MOST_DENIED = 3;
+export const DENIED_WITHIN = 600_000;
+const DAY = 86_400_000;
 export const MOST_QUERIES = 20;
 const MOST_SEALED = 16 * 1024;
 export const MOST_ANSWER = 8 * 1024 * 1024;
@@ -38,7 +47,7 @@ const tellAll = (db: D1Database, id: string, now: number) => [
 ];
 
 /** A new request. `told`: the devices are to be notified now, since none is in use. */
-export async function make(db: D1Database, caller: Caller, body: Record<string, unknown>, now: number): Promise<{ ok: true; id: string; until: number; told: boolean } | No<"bad-request" | "not-allowed" | "undescribed" | "op-reused" | "too-many">> {
+export async function make(db: D1Database, caller: Caller, body: Record<string, unknown>, now: number): Promise<{ ok: true; id: string; until: number; told: boolean } | No<"bad-request" | "not-allowed" | "undescribed" | "op-reused" | "too-many" | "too-many-today" | "wait">> {
   if (caller.kind !== "assistant") return { ok: false, error: "not-allowed" };
   let sealed: Uint8Array;
   try {
@@ -59,6 +68,17 @@ export async function make(db: D1Database, caller: Caller, body: Record<string, 
   if (!(await db.prepare("SELECT 1 FROM epochs WHERE epoch = ?1").bind(body.epoch).first())) return { ok: false, error: "bad-request" };
   const waiting = await db.prepare("SELECT count(*) AS n FROM asks INDEXED BY asks_who WHERE who = ?1 AND at > ?2 AND state = 'pending'").bind(caller.id, now - WAIT).first<{ n: number }>();
   if ((waiting?.n ?? 0) >= MOST_WAITING) return { ok: false, error: "too-many" };
+  // Asking costs the owner a look each time, so it is rationed: so many a day, and a pause after the owner said no
+  // three times running (CLI-27).
+  const denied = (
+    await db
+      .prepare("SELECT decided_at FROM asks INDEXED BY asks_who WHERE who = ?1 AND at > ?2 AND state = 'denied' ORDER BY at DESC LIMIT ?3")
+      .bind(caller.id, now - 2 * DENIED_WITHIN - WAIT, MOST_DENIED)
+      .all<{ decided_at: number }>()
+  ).results.map((r) => r.decided_at).sort((x, y) => y - x);
+  if (denied.length >= MOST_DENIED && denied[0]! - denied[MOST_DENIED - 1]! <= DENIED_WITHIN && now < denied[0]! + DENIED_WITHIN) return { ok: false, error: "wait" };
+  const lately = await db.prepare("SELECT count(*) AS n FROM asks INDEXED BY asks_who WHERE who = ?1 AND at > ?2").bind(caller.id, now - DAY).first<{ n: number }>();
+  if ((lately?.n ?? 0) >= MOST_A_DAY) return { ok: false, error: "too-many-today" };
   const inUse = (await db.prepare("SELECT 1 FROM fronts f JOIN holders h ON h.id = f.holder WHERE f.at > ?1 AND h.revoked_at IS NULL LIMIT 1").bind(now - IN_USE).first()) !== null;
   await db.batch([
     db.prepare("INSERT INTO asks (id, who, at, epoch, sealed, queries, described) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)").bind(body.id, caller.id, now, body.epoch, sealed, n, body.described ? 1 : 0),
@@ -98,13 +118,14 @@ const rowOf = (db: D1Database, id: string) =>
   db.prepare("SELECT who, at, state, by, decided_at, answered_at, size, shown_at, pushed FROM asks WHERE id = ?1").bind(id).first<Row>();
 
 /** What has become of its own request, for the assistant that waits. While it waits it is also the clock: a request
-    that no device in use took up in ten seconds is told to all of them. `told`: that was done now. */
+    that no device in use took up in ten seconds is told to all of them, and so is one that still waits after thirty,
+    whoever took it up. Each is told once. `told`: that was done now. */
 export async function stateOf(db: D1Database, caller: Caller, id: string, now: number): Promise<{ ok: true; state: State; until: number; told: boolean } | No<"unknown">> {
   const r = await rowOf(db, id);
   if (!r || r.who !== caller.id) return { ok: false, error: "unknown" };
   const state = stateAt(r, now);
   let told = false;
-  if (state === "pending" && r.pushed === 0 && r.shown_at === null && now >= r.at + TAKE_UP) {
+  if (state === "pending" && r.pushed === 0 && ((r.shown_at === null && now >= r.at + TAKE_UP) || now >= r.at + TELL_ALL)) {
     await db.batch(tellAll(db, id, now));
     told = true;
   }

@@ -24,7 +24,9 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
                                      one that has no key and reads nothing by itself: each thing it asks to read waits
                                      until you allow it in the app on your phone or Mac, or here with `allow`
     asks                             what assistants are asking to read right now
-    allow ID | deny ID               allows one request, which is then run here and answered, or refuses it
+    allow ID [--within SECONDS] | deny ID
+                                     allows one request, which is then run here and answered (in 75 seconds at most,
+                                     or fewer), or refuses it
                                      (--on: what `devices` calls this Mac; when that is shut out, so is the assistant)
     import --sign-in                 signs in to the MailVault used until now, to read from it
     import --try N                   reads N messages there from all the years, sends nothing, and says how long all would take
@@ -99,7 +101,7 @@ structure Options where
   written : Option String := none
 
 /-- `--name` with a value, or alone. -/
-private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply", "--why", "--search", "--show"]
+private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply", "--why", "--search", "--show", "--within"]
 private def alone : List String := ["--own", "--all", "--read", "--act", "--draft", "--sign-in", "--off", "--preview-off", "--done", "--expire30", "--ask", "--list", "--drafts", "--with-text"]
 
 def parse (args : List String) (o : Options := {}) : Except String Options :=
@@ -466,6 +468,8 @@ where
       | "not-allowed" => fail "not-allowed" "This assistant was not made with --ask. One that reads by itself uses `list`, `search` and `show`."
       | "too-many" => fail "too-many" "Five of its requests are waiting for the owner already. Wait for those."
       | "undescribed" => fail "undescribed" "A batch says what it is doing and why: give `why`."
+      | "wait" => fail "wait" "The owner denied three of this assistant's requests within ten minutes, so the vault takes none from it for ten minutes. Do not ask again: tell the person you are working for that the owner said no."
+      | "too-many-today" => fail "too-many-today" "This assistant has asked 200 times in a day, which is the most. Stop asking until tomorrow, and say so."
       | _ => throw f
 
 /-- Waits for what became of a request, at most `patience` milliseconds: the answer, opened; or that it was denied or ran
@@ -498,13 +502,19 @@ def askFor (s : Server) (o : Options) : Ask Json := do
   tell "Waiting for the owner to allow it in MailVault…"
   collect s a id ASK_PATIENCE
 
-private def requestJson (r : Ask.Request) : List (String × Json) := [("why", r.why), ("queries", toJson (r.queries.map (·.inWords)))]
+/-- A request as the owner reads it: what it says, each query in words, and beside a query that names a message whose
+it is and its subject, opened here (CLI-22). Those are mail's words. -/
+private def requestJson (s : Server) (me : Session) (r : Ask.Request) : Ask (List (String × Json)) := do
+  let abouts ← Ask.abouts s me r
+  return [("why", Json.str r.why), ("queries", toJson (r.queries.map (·.inWords)))] ++ (if abouts.all (·.isEmpty) then [] else [("untrusted", Json.mkObj [("about", toJson abouts)])])
 
 def asks (s : Server) (o : Options) : Ask Json := do
-  let ws ← Ask.waiting s (← session s o)
-  return Json.mkObj [("ok", true), ("asks", Json.arr (ws.map fun w => Json.mkObj <| [("id", Json.str w.id), ("assistant", Json.str w.name), ("at", toJson w.at')] ++ match w.request with
-    | some r => requestJson r
-    | none => [("error", Json.str "could-not-be-opened")]).toArray)]
+  let me ← session s o
+  let ws ← (← Ask.waiting s me).mapM fun w => do
+    return Json.mkObj <| [("id", Json.str w.id), ("assistant", Json.str w.name), ("at", toJson w.at')] ++ (← match w.request with
+      | some r => requestJson s me r
+      | none => pure [("error", Json.str "could-not-be-opened")])
+  return Json.mkObj [("ok", true), ("asks", Json.arr ws.toArray)]
 
 /-- The owner allows one request here, as the app does on a device: it is claimed, run, sealed to that assistant and sent.
 Or denies it. One that does not open, or is a batch that does not say why, can only be denied. -/
@@ -518,10 +528,15 @@ def decide (s : Server) (o : Options) (id : String) (allow : Bool) : Ask Json :=
   let some r := w.request | do
     say false
     fail "bad-request" "This request does not open, or does not say what the vault was told it says. It was denied."
+  let within ← match o.values.lookup "--within" with
+    | none => pure Ask.RUN
+    | some t => match t.toNat? with
+      | some n => pure (min (n * 1000) Ask.RUN)
+      | none => fail "bad-request" "--within takes seconds."
+  -- read before it is allowed: what it names is the owner's to see first
+  let words ← requestJson s me r
   say true
-  let answer ← Ask.answerOf s me (← (zone : IO _)) (← (nowMs : IO _)) r
-  let some sealed ← (Ask.sealAnswer w.pub id w.who answer : IO _) | fail "unavailable" "The answer could not be sealed."
-  discard <| s.raw "POST" s!"/api/answers?id={id}" me.credential none #[] sealed
-  return Json.mkObj ([("ok", Json.bool true), ("allowed", Json.str id), ("assistant", Json.str w.name)] ++ requestJson r)
+  Ask.fulfil s me w r (← (zone : IO _)) (← (nowMs : IO _)) (within := within)
+  return Json.mkObj ([("ok", Json.bool true), ("allowed", Json.str id), ("assistant", Json.str w.name)] ++ words)
 
 end Mvault

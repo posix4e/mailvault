@@ -745,6 +745,8 @@ initialize inFront : IO.Ref Bool ← IO.mkRef false
 /-- The requests that wait, as this device opened them; and those it has answered, which are not shown again. -/
 initialize askedHere : IO.Ref (List Vault.Ask.Waiting) ← IO.mkRef []
 initialize settledHere : IO.Ref (List String) ← IO.mkRef []
+/-- Whose message each query of a waiting request names, looked up once for each request. -/
+initialize aboutsHere : IO.Ref (List (String × List String)) ← IO.mkRef []
 
 def ASKS_EVERY : UInt32 := 5000
 
@@ -777,7 +779,12 @@ def askVault (fx : Fx) (gen : Nat) : IO Unit := do
         settledHere.modify (w.id :: ·)
         Vault.Ask.decide s me w.id false
     askedHere.set (good.map (·.1))
-    fx.post (.asks gen (← (now : IO _)) (good.map fun (w, r) => { id := w.id, who := w.who, name := w.name, why := r.why, queries := r.queries.map (·.inWords) }))
+    -- the message a query names, opened here for the owner to see whose it is (CLI-22): once for each request
+    let mut known := (← aboutsHere.get).filter fun (id, _) => good.any (·.1.id == id)
+    for (w, r) in good do
+      if (known.lookup w.id).isNone then known := (w.id, ← Vault.Ask.abouts s me r) :: known
+    aboutsHere.set known
+    fx.post (.asks gen (← (now : IO _)) (good.map fun (w, r) => { id := w.id, who := w.who, name := w.name, why := r.why, queries := r.queries.map (·.inWords), abouts := (known.lookup w.id).getD [] }))
   discard <| IO.asTask (prio := .dedicated) do discard <| (try work.run catch _ => pure (.ok ()))
 
 /-- Allowed: the person first, unless this assistant is allowed for ten minutes; then the vault is told, so that one
@@ -1611,11 +1618,21 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
       let did : List Deed := (← field (α := List Json) j "did").filterMap fun d => do
         return { at' := ← (d.getObjValAs? Nat "at").toOption, act := ← (d.getObjValAs? String "act").toOption, n := (d.getObjValAs? Nat "n").toOption.getD 0, ids := (d.getObjValAs? (List String) "ids").toOption.getD [] }
       -- what it asked to read (CLI-26): its words are sealed at the vault, and opened here
-      let asked : List Deed := ((j.getObjValAs? (List Json) "asked").toOption.getD []).filterMap fun d => do
-        let id ← (d.getObjValAs? String "id").toOption
+      let mut asked : List Deed := []
+      -- whose message a query names: at most fifty of them are looked up
+      let mut looked := 0
+      for d in (j.getObjValAs? (List Json) "asked").toOption.getD [] do
+        let some id := (d.getObjValAs? String "id").toOption | continue
+        let some at' := (d.getObjValAs? Nat "at").toOption | continue
+        let some state := (d.getObjValAs? String "state").toOption | continue
         let r := do Vault.Ask.openRequest me.ring id (← (d.getObjValAs? Nat "epoch").toOption) (← ofBase64? (← (d.getObjValAs? String "sealed").toOption))
-        return { at' := ← (d.getObjValAs? Nat "at").toOption, act := s!"asked-{← (d.getObjValAs? String "state").toOption}", n := (d.getObjValAs? Nat "queries").toOption.getD 0, ids := [],
-                 why := (r.map (·.why)).getD "", queries := ((r.map (·.queries)).getD []).map (·.inWords) }
+        let names := ((r.map (·.queries)).getD []).filter (·.message?.isSome) |>.length
+        let abouts ← match r with
+          | some r => if names > 0 && looked + names ≤ 50 then Vault.Ask.abouts s me r else pure []
+          | none => pure []
+        looked := looked + names
+        asked := asked ++ [{ at', act := s!"asked-{state}", n := (d.getObjValAs? Nat "queries").toOption.getD 0, ids := [],
+                             why := (r.map (·.why)).getD "", queries := ((r.map (·.queries)).getD []).map (·.inWords), abouts }]
       fx.post (.did (((did ++ asked).toArray.qsort (fun a b => a.at' > b.at')).toList.take 200))
   | .revoke gen id name => slow do
       -- the person, each time (KEY-18)

@@ -56,13 +56,18 @@ def asking (start : IO System) : Journey :=
       reads "15 messages" 30
       checkpoint "03-allowed" "The phone shows '15 messages' again"
 
-    step "A single query is shown as 'The newest 2 in the Inbox', and Alex turns it down [CLI-20]" do
-      answer.set (← mail.asker "Dot" ["--list", "-n", "2"])
+    step "A query that names a message shows whose it is and its subject, 'Invoice 2026-0912', and Alex turns it down [CLI-20, CLI-22]" do
+      let found ← mail.owner ["search", "invoice", "-n", "1"]
+      let id := (((found.splitOn "\"id\":\"")[1]?).map fun r => (r.splitOn "\"").headD "").getD ""
+      expect (id.length == 32) s!"mvault did not find the invoice: {found.take 300}"
+      answer.set (← mail.asker "Dot" ["--show", id])
       reads "Dot is asking" 40
       reads "It gave no description: it is one query." 10
-      reads "The newest 2 in the Inbox" 10
+      reads s!"Read one message ({(id.take 8).toString}…)" 10
+      recordAction s!"read \"{INVOICE}\""
+      unless ← exists? (.text ("^From .*" ++ escapeRegex INVOICE ++ "$")) 20 do failure s!"expected the sender and '{INVOICE}' under the query"
       gone "Asking a model whether the description fits" 60
-      checkpoint "04-one-query" "'Dot is asking' for 'The newest 2 in the Inbox'"
+      checkpoint "04-one-message" "'Dot is asking' to read one message, 'Invoice 2026-0912'"
       click (Find.id "ask-deny")
       gone "Dot is asking" 30
       let said ← (← answer.get)
