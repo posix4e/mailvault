@@ -1,0 +1,24 @@
+#!/bin/bash
+# `mvault` into the Mac app, as Xcode builds it (app/App/Project.lean runs this after the app's own build phases; CLI-30).
+#
+# TestFlight takes a Mac app only if every program in it is in the App Sandbox and signed as the app is. So the command
+# is copied to MailVault.app/Contents/Helpers/mvault, stripped, and signed here with lean/native/mvault.entitlements,
+# under the app's id with `.mvault` after it: that name is also its sandbox's folder, ~/Library/Containers/<name>.
+# Xcode signs the app around it afterwards, and the export for TestFlight signs both again and keeps what each may do.
+# It is then run once, in its sandbox, so that a build whose command does not start fails here.
+#
+# An iPhone's or iPad's build has no command: this does nothing there.
+set -euo pipefail
+[ "${IS_MACCATALYST:-NO}" = YES ] || exit 0
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tool="$root/lean/.lake/build/bin/mvault"
+[ -x "$tool" ] || { echo "error: there is no $tool: run \`lake build mvault\` in lean/ first"; exit 1; }
+otool -l "$tool" | grep -q __info_plist || { echo "error: $tool carries no Info.plist (lean/lakefile.lean), and the App Sandbox would not start it"; exit 1; }
+dest="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+mkdir -p "$dest"
+cp -f "$tool" "$dest/mvault"
+strip "$dest/mvault" 2>/dev/null
+codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --identifier "$PRODUCT_BUNDLE_IDENTIFIER.mvault" \
+  --entitlements "$root/lean/native/mvault.entitlements" ${OTHER_CODE_SIGN_FLAGS:-} "$dest/mvault"
+"$dest/mvault" selftest > /dev/null || { echo "error: the command in the app does not answer selftest"; exit 1; }
+echo "mvault is in $CONTENTS_FOLDER_PATH/Helpers, signed as $PRODUCT_BUNDLE_IDENTIFIER.mvault"

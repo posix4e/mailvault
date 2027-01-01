@@ -62,7 +62,7 @@ def Server.byToken (s : Server) : Bool := s.access.contains "cf-access-client-id
 def Server.shut (s : Server) : Ask α :=
   if s.byToken then
     fail "service-token" "Cloudflare Access did not take the service token. It may have run out or been deleted, or the vault's Access application has no Service Auth policy for it. The owner gives a new one with `mvault --as NAME token`."
-  else fail "sign-in" "Cloudflare Access wants a sign-in: run `cloudflared access login` with the vault's address."
+  else fail "sign-in" "Cloudflare Access wants a sign-in: run `mvault sign-in`."
 
 /-- One request. The answer's body, when the vault said yes. `bytes`: a body that is not JSON. -/
 def Server.raw (s : Server) (method path : String) (credential : Option ByteArray := none) (body : Option Json := none)

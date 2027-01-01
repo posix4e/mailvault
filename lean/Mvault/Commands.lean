@@ -1,4 +1,6 @@
 import Mvault.Mac
+import Mvault.SignIn
+import Vault.Search
 import Vault.Ask
 import Std.Time
 
@@ -11,6 +13,10 @@ namespace Mvault
 open Lean Vault CryptoKit
 
 def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT] COMMAND
+
+  sign-in                            signs in to the vault in the browser, as the app does; kept in this Mac's Keychain and
+                                     renewed by itself for about a month. It opens no mail: the passphrase does
+  sign-in --off                      forgets the sign-in here
 
   The owner, who is asked for the passphrase each time (--kit: for the recovery kit instead):
     setup [--own]                    sets up an empty vault, with a passphrase made for you (--own: yours)
@@ -33,6 +39,7 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
     import                           brings all of its mail here; stopped, or run again later, it goes on where it was
     gmail                            the connected Gmail accounts, and how they are
     gmail connect --client FILE      connects one, with a Google project of your own (run `gmail` first: it says how)
+                                     (--client -: the file on standard input)
     gmail disconnect ADDRESS         stops fetching from it; the mail already here stays
     gmail retry                      tries again what could not be fetched
     tidy                             puts the search words of recent mail together, as the app does by itself now and then
@@ -57,7 +64,7 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
     list [-n N]                      the newest mail in the Inbox
     search WORDS [-n N]              all mail but Junk, newest first: words, \"a phrase\", -word, from: to: subject: list: before:
                                      after: has:attachment has:invite is:done in:sent ... as in the app
-    show ID [--part N --to FILE]     a message, or one of its attachments into a file
+    show ID [--part N --to FILE]     a message, or one of its attachments into a file (--to -: to standard output)
     done|undone|toread|untoread|unsnooze|unkeep ID...
     snooze ID... --until TIME        TIME as 2026-12-24T08:00 here, or milliseconds since 1970
     keep ID... [--until TIME]        for ever, or until then
@@ -157,14 +164,25 @@ def server (o : Options) : Ask Server := do
   let (origin, here) ← vaultAt o
   if let some name := o.as' then
     if let some access ← tokenOf origin name then return { origin, http := Mac.http, access }
+  -- The owner's sign-in, kept by `mvault sign-in`. An assistant with no service token goes in by it too.
+  if (← (SignIn.kept origin : IO _)).isSome then return { origin, http := SignIn.http origin, access := #[] }
   if here then return { origin, http := Mac.http, access := if o.as'.isSome then showing "local.access" "local.secret" else #[] }
-  -- The owner's sign-in is Cloudflare's own program's to keep. An assistant with no service token goes in by it too.
+  -- Without one, Cloudflare's own program's, where there is one: a Mac that signed in with it before goes on
   let out ← orElse (IO.Process.output { cmd := "cloudflared", args := #["access", "token", "-app=" ++ origin] })
-    (fail "sign-in" "Install `cloudflared`, then run `cloudflared access login` with the vault's address.")
+    (fail "sign-in" "Sign in first: run `mvault sign-in`.")
   let token := out.stdout.trimAscii.toString
   if out.exitCode != 0 ∨ (token.splitOn ".").length != 3 then
-    fail "sign-in" "Sign in first: run `cloudflared access login` with the vault's address."
+    fail "sign-in" "Sign in first: run `mvault sign-in`."
   return { origin, http := Mac.http, access := #["cf-access-token", token] }
+
+/-- The owner's sign-in (CLI-29). `--off`: forgets it here. -/
+def ownSignIn (o : Options) : Ask Json := do
+  let (origin, here) ← vaultAt o
+  if o.flags.contains "--off" then
+    Mac.keychainDelete SignIn.SERVICE origin
+    return Json.mkObj [("ok", true), ("signed in", false)]
+  SignIn.signIn origin here (IO.eprintln ·)
+  return Json.mkObj [("ok", true), ("signed in", true)]
 
 private def service (s : Server) : String := "MailVault assistant " ++ s.origin
 
@@ -359,9 +377,7 @@ A hostile program running as you on this Mac could take its key, and read the ma
 
 /-! ## Mail -/
 
-def nowMs : IO Nat := do
-  let t ← Std.Time.Timestamp.now
-  return t.toMillisecondsSinceUnixEpoch.val.toNat
+export SignIn (nowMs)
 
 def list (s : Server) (o : Options) : Ask Json := do
   let n := ((o.values.lookup "-n").bind (·.toNat?)).getD 20
@@ -393,8 +409,13 @@ def «show» (s : Server) (o : Options) (id : String) : Ask Json := do
     let some file := o.values.lookup "--to" | fail "bad-request" "Say which file to write it to: --to FILE."
     let some i := n.toNat? | fail "bad-request" "--part takes the number that `mvault show` gives."
     let some bytes := (if i + 1 < m.parts.size then m.part i else none) | fail "unknown" "This message has no such part."
+    -- standard output is the attachment's alone then, and the answer is standard error's
+    if file == "-" then
+      (do let out ← IO.getStdout; out.write bytes; out.flush : IO _)
+      tell (Json.mkObj [("ok", true), ("bytes", bytes.size)]).compress
+      return Json.null
     if ← System.FilePath.pathExists file then fail "file-exists" "There is a file of that name already. Choose another."
-    (IO.FS.writeBinFile file bytes : IO _)
+    orElse (IO.FS.writeBinFile file bytes) (fail "no-file" "That file could not be written. The `mvault` inside the Mac app writes no file of yours: give --to - and send its output where you want it.")
     return Json.mkObj [("ok", true), ("file", file), ("bytes", bytes.size)]
   | none => Ask.shown id m
 

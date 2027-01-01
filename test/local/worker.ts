@@ -30,6 +30,57 @@ const mailer = {
 };
 /** The secret Access takes with a service token now: `/local/token` ends it, as Cloudflare does when a token runs out. */
 let tokenSecret = "local.secret";
+/** Cloudflare Access as the sign-in server of `mvault sign-in`: one that takes any client that comes back to 127.0.0.1.
+ * `wanted`: nobody passes without its newest token, as at Cloudflare; until then everybody does. */
+const signIn = { wanted: false, life: 900, clients: new Set<string>(), codes: new Map<string, { client: string; redirect: string; challenge: string }>(), access: "", refresh: "", issued: [] as string[], renewed: 0 };
+const fresh = () => {
+  signIn.access = `access.${crypto.randomUUID()}`;
+  signIn.refresh = `refresh.${crypto.randomUUID()}`;
+  signIn.issued.push(signIn.access, signIn.refresh);
+  return Response.json({ access_token: signIn.access, refresh_token: signIn.refresh, token_type: "bearer", expires_in: signIn.life });
+};
+async function asAccess(url: URL, request: Request): Promise<Response | undefined> {
+  const at = (path: string) => `${url.origin}/local/oauth/${path}`;
+  if (url.pathname === "/.well-known/oauth-protected-resource") return Response.json({ resource: url.origin, authorization_servers: [url.origin] });
+  if (url.pathname === "/.well-known/oauth-authorization-server") return Response.json({ issuer: url.origin, authorization_endpoint: at("authorize"), token_endpoint: at("token"), registration_endpoint: at("register") });
+  if (url.pathname === "/local/oauth/register") {
+    const j = (await request.json()) as { redirect_uris?: string[] };
+    if (!j.redirect_uris?.length || !j.redirect_uris.every((u) => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(u))) return Response.json({ error: "invalid_redirect_uri" }, { status: 400 });
+    const client = crypto.randomUUID();
+    signIn.clients.add(client);
+    return Response.json({ client_id: client, redirect_uris: j.redirect_uris }, { status: 201 });
+  }
+  if (url.pathname === "/local/oauth/authorize") {
+    const q = url.searchParams;
+    const redirect = q.get("redirect_uri") ?? "";
+    if (!signIn.clients.has(q.get("client_id") ?? "") || !redirect.startsWith("http://127.0.0.1:") || q.get("code_challenge_method") !== "S256" || q.get("resource") !== url.origin) return new Response("no", { status: 400 });
+    const code = crypto.randomUUID();
+    signIn.codes.set(code, { client: q.get("client_id")!, redirect, challenge: q.get("code_challenge") ?? "" });
+    return new Response(null, { status: 302, headers: { location: `${redirect}?code=${code}&state=${encodeURIComponent(q.get("state") ?? "")}` } });
+  }
+  if (url.pathname === "/local/oauth/token") {
+    const f = new URLSearchParams(await request.text());
+    if (f.get("grant_type") === "refresh_token") {
+      // a renewal is good for one use
+      if (!signIn.refresh || f.get("refresh_token") !== signIn.refresh) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      signIn.renewed += 1;
+      return fresh();
+    }
+    const c = signIn.codes.get(f.get("code") ?? "");
+    signIn.codes.delete(f.get("code") ?? "");
+    const hash = b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(f.get("code_verifier") ?? ""))));
+    if (!c || c.client !== f.get("client_id") || c.redirect !== f.get("redirect_uri") || c.challenge !== hash) return Response.json({ error: "invalid_grant" }, { status: 400 });
+    return fresh();
+  }
+  if (url.pathname === "/local/signin") {
+    const q = url.searchParams;
+    if (q.has("want")) signIn.wanted = q.get("want") === "1";
+    if (q.has("life")) signIn.life = Number(q.get("life"));
+    if (q.has("end")) signIn.access = signIn.refresh = "";
+    return Response.json({ ok: true, renewed: signIn.renewed, issued: signIn.issued });
+  }
+  return undefined;
+}
 const challenges = new Map<string, string>();
 const asGoogle = async (url: string, init: RequestInit): Promise<Response> => {
   const f = new URLSearchParams(typeof init.body === "string" ? init.body : "");
@@ -61,6 +112,8 @@ export default {
       const at = Number(url.searchParams.get("at") ?? Date.now());
       return Response.json(await ingest(env as Stores, { raw, address: url.searchParams.get("to") ?? "owner@example.com", folder: "in", at }));
     }
+    const signing = await asAccess(url, request);
+    if (signing) return signing;
     if (url.pathname === "/local/token") {
       tokenSecret = url.searchParams.get("secret")!;
       return Response.json({ ok: true });
@@ -112,6 +165,12 @@ export default {
     const machine = headers.get("cf-access-client-id");
     // As Access does with a service token whose secret is wrong: a page, and the vault is never asked.
     if (machine && headers.get("cf-access-client-secret") !== tokenSecret) return new Response("<!DOCTYPE html><title>Forbidden</title>", { status: 403, headers: { "content-type": "text/html" } });
+    // As Access does once a sign-in is wanted: nobody is sent to sign in, and a token that is not the newest is refused.
+    if (signIn.wanted && !machine && !url.pathname.startsWith("/local/")) {
+      const shown = headers.get("authorization");
+      if (!shown) return new Response(null, { status: 302, headers: { location: `${url.origin}/local/oauth/authorize` } });
+      if (!signIn.access || shown !== `Bearer ${signIn.access}`) return new Response("<!DOCTYPE html><title>Unauthorized</title>", { status: 401, headers: { "content-type": "text/html" } });
+    }
     headers.set("Cf-Access-Jwt-Assertion", await assertion(machine ? { common_name: machine, type: "app" } : { email: "owner@example.com", type: "app" }));
     const local = { ...env, GOOGLE: asGoogle, EMAIL: mailer, ACCESS_TEAM: "local", ACCESS_AUD: "local", ACCESS_ALLOWED_EMAILS: "owner@example.com", ACCESS_SERVICE_CLIENT_IDS: "local.access" };
     return worker.fetch!(new Request(request, { headers }) as never, local, ctx);

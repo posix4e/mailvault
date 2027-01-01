@@ -42,6 +42,11 @@ def manifest (id : String) (signed : Bool := false) (shown : String := "MailVaul
   info := [("ITSAppUsesNonExemptEncryption", Json.bool false), ("LNTextWrap", Json.str "words")] ++
     if id == "com.example.mailvault" then [("MVPrivateCloudCompute", Json.bool true)] else []
   uiTests := some { sources := [] }
+  -- the Mac app carries `mvault`, the command, signed and in the sandbox as the app is (CLI-30): scripts/bundle-mvault
+  -- which reads the command that lean/ built and runs it once, so that phase is not shut in by Xcode
+  settings := [("ENABLE_USER_SCRIPT_SANDBOXING", Json.str "NO")]
+  spec := Json.mkObj [("targets", Json.mkObj [("MailVault", Json.mkObj [("postBuildScripts", Json.arr #[Json.mkObj
+    [("name", "mvault, the command"), ("script", "\"$SRCROOT/../../scripts/bundle-mvault\""), ("basedOnDependencyAnalysis", Json.bool false)]])])])]
 
 /-- `MAILVAULT_BUNDLE_ID` builds it under another id: a Mac with MailVault installed runs a build of its own only so. -/
 def main (args : List String) : IO UInt32 := do

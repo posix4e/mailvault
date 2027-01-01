@@ -11,13 +11,14 @@ open Lean Vault CryptoKit
 
 def ACTS : List String := ["done", "undone", "snooze", "unsnooze", "toread", "untoread", "keep", "unkeep", "undo", "junk", "phishing", "notjunk"]
 
-def ownersOnly : List String := ["expiry", "setup", "passphrase", "kit", "devices", "revoke", "assistant", "import", "gmail", "sending", "did", "tidy", "rules", "rule", "ruled", "asks", "allow", "deny"]
+def ownersOnly : List String := ["sign-in", "expiry", "setup", "passphrase", "kit", "devices", "revoke", "assistant", "import", "gmail", "sending", "did", "tidy", "rules", "rule", "ruled", "asks", "allow", "deny"]
 
 def run (o : Options) : Ask Json := do
   let (command, rest) := (o.words.headD "", o.words.drop 1)
   if o.as'.isSome && ownersOnly.contains command then fail "not-allowed" "Only the owner can do that."
   -- before anything is asked of Cloudflare: the sign-in it takes the place of may have run out
   if command == "token" && rest.isEmpty then return ← token o
+  if command == "sign-in" && rest.isEmpty then return ← ownSignIn o
   let s ← server o
   match command, rest with
   | "setup", [] => setup s o
@@ -100,7 +101,8 @@ def main (args : List String) : IO UInt32 := do
         | .error f => do IO.eprintln s!"{f.code}: {f.advice}"; return 1
     let got ← try (run o).run catch _ => pure (.error ⟨"failed", "Something went wrong on this Mac. Nothing more is known."⟩)
     match got with
-    | .ok j => answer o j; return 0
+    -- nothing: the answer went elsewhere (`show --to -`)
+    | .ok j => (unless j.isNull do answer o j); return 0
     | .error f => failed o f
 
 end Mvault

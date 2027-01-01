@@ -98,6 +98,9 @@ jobs:
       DEV_CERT_P12: ${{ secrets.DEV_CERT_P12 }}
       DEV_CERT_P12_PASSWORD: ${{ secrets.DEV_CERT_P12_PASSWORD }}
 
+  # The Mac's build carries `mvault`, the command (docs/APP.md, "The Mac's build"): `lean-packages` builds it with the rest of
+  # lean/, and Xcode copies it into the app, signs it for the App Sandbox and runs its selftest (scripts/bundle-mvault),
+  # so an archive whose command does not start fails. The export signs it again for TestFlight, as it does the app.
   # After the iPhone's, never beside it: each puts its signing keychain into the Mac's search list and takes it out again.
   # It has the same version, and a number of its own.
   mac:
@@ -118,7 +121,8 @@ jobs:
       # repository variables, not secrets (above): a public repository's run logs show them
       bundle-id: ${{ vars.MAILVAULT_BUNDLE_ID }}
       team-id: ${{ vars.APPLE_TEAM_ID }}
-      prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require
+      # and `mvault` is linked again once its name is the real one: scripts/bundle-mvault puts it into the app (CLI-30)
+      prepare: OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own mask --require && OWN_CONFIG="$HOME/.config/mailvault/own.json" scripts/own apply --require && rm -f lean/.lake/build/bin/mvault && (cd lean && lake build mvault)
       what-to-test: docs/testflight-what-to-test.txt
       upload: ${{ inputs.upload }}
       preview-version: ${{ inputs.upload && '0.3.0' || '' }}

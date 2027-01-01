@@ -39,10 +39,16 @@ lean_lib Vault
 
 lean_lib Mvault
 
+/-- The command carries a name of its own inside itself: the App Sandbox, which the copy inside the Mac app runs in
+(CLI-30), starts nothing that has none. And it says which macOS it needs, the one the Mac app asks for, where Lake's own
+linking names one there is not; the toolchain's libraries, built on this Mac's, then each draw a warning, which is not shown. -/
+def commandArgs : Array String :=
+  #["-Wl,-sectcreate,__TEXT,__info_plist," ++ (__dir__ / "native" / "mvault-Info.plist").toString, "-mmacosx-version-min=15.0", "-Wl,-w"]
+
 @[default_target]
 lean_exe mvault where
   root := `Main
-  moreLinkArgs := (unsafe unsafeBaseIO (linkArgs.toBaseIO.map (·.toOption.getD #[])))
+  moreLinkArgs := (unsafe unsafeBaseIO (linkArgs.toBaseIO.map (·.toOption.getD #[]))) ++ commandArgs
 
 /-- Invitations, read and answered, on made-up parts in the shapes Google, Outlook and Apple give them. -/
 @[default_target]

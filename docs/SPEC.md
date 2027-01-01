@@ -694,6 +694,8 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   it is refused until ten minutes after the last, and `mvault` tells it to stop asking and say so.
 - **CLI-28** `p9` An allowed batch has 75 seconds on the device. A search still running then answers with what it
   found and says it is incomplete, and a query not yet begun says that it ran out of time.
+- **CLI-29** `p9` The owner signs in to the vault from `mvault` itself, in the browser, as in the app, and the browser comes back to that Mac alone. What is kept is in its Keychain, opens no mail and renews itself; when it is over `mvault` says to sign in again, and `sign-in --off` forgets it.
+- **CLI-30** `p9` The Mac app from TestFlight carries `mvault`, in the App Sandbox as the app is. There it signs in and does all that needs no file of the owner's and no other program: an attachment goes to standard output, a draft's text and Gmail's client file come from standard input, and v1's import is not in it.
 
 ## MIG: moving from v1
 
