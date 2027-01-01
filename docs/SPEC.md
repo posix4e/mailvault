@@ -475,7 +475,8 @@ why its acts are listed, can be undone, and never leave the vault without the ow
   ones, can also mark all their mail done, after one preview. Mail that looks off or like phishing is never written to,
   and the page says so.
 - **UNS-05** `p5` What a list sends more than three days after it was left goes where the owner chose on leaving: to
-  Junk, saying so, which is the default, or to Done, or to Expiring for 30 days. It never notifies.
+  Junk, saying so, which is the default, or to Done, or to Expiring for 30 days. It never notifies. "Not junk" on mail
+  that is in Junk for this joins the list again: what it sends after comes to the Inbox.
 - **UNS-06** `p5` Moving a list's mail to Junk, by the owner or by itself, also leaves the list when its one tap is
   proven to be the sender's own. Never for phishing, or mail that looks off.
 - **UNS-07** `p5` A list whose last six messages were not opened is suggested at the head of the Inbox, one at a time,
