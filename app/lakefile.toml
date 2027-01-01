@@ -6,7 +6,7 @@ defaultTargets = ["App"]
 [[require]]
 name = "leannative"
 git = "https://github.com/LeanNative/leannative.git"
-rev = "831f5cb0bcce9317a70c3d186a0df3d87c87672f"
+rev = "497504ddb5d042620f857b6453d8cdafc30a09a8"
 subDir = "framework/lean"
 
 [[require]]
