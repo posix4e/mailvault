@@ -177,11 +177,8 @@ jobs:
             app/ios/build/journeys-pad/screenshots
           if-no-files-found: error
 
-  # After the iPad's, which are the shortest: a fourth build and a real app beside three simulators made one run's iPad
-  # journeys wait two minutes at a key, 34 minutes in all, where this order takes 15.
   app-mac:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: app-pad
     runs-on: laptop
     timeout-minutes: 40
     steps:
