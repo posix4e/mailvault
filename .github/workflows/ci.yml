@@ -98,11 +98,12 @@ jobs:
           fi
 
   # The app: its core's tests, its Mac build tried with nobody there, and the journeys on throwaway simulators.
+  # The app's three long checks are a job each, so that they run at the same time on the laptop's runners, each in a
+  # checkout and a build folder of its own: the app's own tests and the iPhone's journeys, the iPad's journeys, the Mac.
   app:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: mvault
     runs-on: laptop
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -120,21 +121,86 @@ jobs:
         run: .lake/build/bin/loadtest || echo "::warning::loadtest went over a time limit on this runner"
         working-directory: app-tests
       - run: scripts/journeys
+      - uses: actions/upload-artifact@v4
+        with:
+          name: journeys
+          # qa is links to the rest
+          path: |
+            app/ios/build/journeys
+            !app/ios/build/journeys/qa
+          if-no-files-found: error
+
+  app-pad:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: laptop
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
       - run: scripts/journeys --pad
-      # What this build does, in the journeys' own words and pictures. All of the mail in it is made up.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: journeys-pad
+          # qa is links to the rest
+          path: |
+            app/ios/build/journeys-pad
+            !app/ios/build/journeys-pad/qa
+          if-no-files-found: error
+
+  app-mac:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: laptop
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: scripts/mac-check
+
+  # What this build does, in the journeys' own words and pictures. All of the mail in it is made up.
+  features-page:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: laptop
+    needs: [app, app-pad]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: journeys
+          path: app/ios/build/journeys
+      - uses: actions/download-artifact@v4
+        with:
+          name: journeys-pad
+          path: app/ios/build/journeys-pad
       - run: node scripts/features-page.mjs app/ios/build/features
       - uses: actions/upload-artifact@v4
         with:
           name: features-page
           path: app/ios/build/features
           if-no-files-found: error
-      - run: scripts/mac-check
 
   # The page of this push's journeys, public, on the features host. It is its own Worker of static files on a host of its
   # own (features/wrangler.jsonc): no binding and no secret, and all of its mail is made up.
   features:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [app]
+    needs: [features-page]
     runs-on: laptop
     timeout-minutes: 10
     concurrency:
@@ -171,7 +237,7 @@ jobs:
 
   staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, mvault, app]
+    needs: [verify, mvault, app, app-pad, app-mac]
     runs-on: laptop
     timeout-minutes: 15
     # The environment holds staging's Cloudflare token. Whoever can deploy the Worker sees
