@@ -25,6 +25,9 @@ def check(what, ok, more=""):
     print(("ok   " if ok else "FAIL ") + what + ("" if ok else f"\n     {more}"), flush=True); bad += not ok
 
 if "--no-build" not in sys.argv:
+    # the command that the app carries (scripts/bundle-mvault)
+    r = subprocess.run(["lake", "build", "mvault"], cwd=f"{ROOT}/lean", capture_output=True, text=True)
+    if r.returncode: sys.exit("mvault did not build:\n" + r.stdout[-1500:] + r.stderr[-1500:])
     sign = ["DEVELOPMENT_TEAM=YOUR_APPLE_TEAM_ID", "CODE_SIGN_STYLE=Automatic", "CODE_SIGN_IDENTITY=Apple Development", "ENABLE_HARDENED_RUNTIME=YES"] if SIGNED else []
     r = subprocess.run([f"{ROOT}/app/.lake/packages/leannative/framework/native/ci/build-ios", "Debug", "maccatalyst", *sign], env=env, capture_output=True, text=True)
     if r.returncode: sys.exit("the Mac build failed:\n" + r.stdout[-1500:] + r.stderr[-1500:])
@@ -33,6 +36,15 @@ if found != ID: sys.exit(f"this is a build of {found}, which this Mac may have i
 signature = subprocess.run(["codesign", "-dvv", APP], capture_output=True, text=True).stderr
 granted = subprocess.run(["codesign", "-d", "--entitlements", ":-", APP], capture_output=True, text=True).stdout
 if "com.apple.security.app-sandbox" not in granted: sys.exit("this build is not in the App Sandbox: not run")
+# the command inside the app: what TestFlight's Mac has of `mvault`
+TOOL = f"{APP}/Contents/Helpers/mvault"
+tool = subprocess.run([TOOL, "selftest"], capture_output=True, text=True)
+check("the app carries mvault, and it answers selftest from there [CLI-30]", tool.returncode == 0 and "selftest: all hold" in tool.stdout, tool.stdout[-300:] + tool.stderr[-300:])
+tool_signed = subprocess.run(["codesign", "-dvv", "--entitlements", ":-", TOOL], capture_output=True, text=True)
+check("it is in the App Sandbox under a name of its own, with the network and nothing else [CLI-30]",
+      f"Identifier={ID}.mvault\n" in tool_signed.stderr and "runtime)" in tool_signed.stderr and sorted(__import__("plistlib").loads(tool_signed.stdout.encode()).items()) ==
+      [("com.apple.security.app-sandbox", True), ("com.apple.security.network.client", True), ("com.apple.security.network.server", True)], tool_signed.stderr + tool_signed.stdout)
+check("and the app's whole signature holds with it inside", subprocess.run(["codesign", "--verify", "--deep", "--strict", APP], capture_output=True).returncode == 0)
 tmp = tempfile.mkdtemp(prefix="mac-check-"); home = os.path.basename(tmp)
 vault = f"{tmp}/vault"
 up = subprocess.run([f"{ROOT}/scripts/local-vault", "up", vault], capture_output=True, text=True)

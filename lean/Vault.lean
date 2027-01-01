@@ -4,6 +4,7 @@ import Vault.Words
 import Vault.Keys
 import Vault.Mail
 import Vault.Client
+import Vault.Access
 import Vault.Write
 import Vault.Fold
 import Vault.Search

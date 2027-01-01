@@ -667,6 +667,12 @@ why its acts are listed, can be undone, and never leave the vault without the ow
 - **CLI-18** `p9` A program on the owner's Mac can have an assistant's abilities as tools, over MCP: listing, searching,
   opening, drafting (also as an answer) and marking, each as CLI-02 to CLI-06 allow. It never runs as the owner, and no
   tool sends, or reads or writes a file on that Mac.
+- **CLI-29** `p9` The owner signs in to the vault from `mvault` itself, in the browser, as in the app, with no other
+  program, and the browser comes back to that Mac alone. What is kept is in its Keychain, opens no mail, and is renewed
+  by itself; when it is over, `mvault` says to sign in again. `mvault sign-in --off` forgets it there.
+- **CLI-30** `p9` The Mac app from TestFlight carries `mvault`, in the App Sandbox as the app is. From there it signs in and
+  does all that needs no file of the owner's and no other program: an attachment goes to standard output, and a draft's
+  text and Gmail's client file come from standard input. The import from v1 is not in it.
 
 ## MIG: moving from v1
 

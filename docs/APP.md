@@ -162,6 +162,8 @@ Parts of the Inbox, in Mailboxes and the sidebar and by name in ⌘K (`app/App/S
 The same app as Mac Catalyst, for Apple silicon Macs (the toolchain has no libraries for Intel ones), in the App Sandbox with outgoing connections, the files that are chosen to attach, and nothing else. Its
 files are in `~/Library/Containers/com.example.mailvault/Data`, its device key in the Keychain under a service of its own.
 
+**`mvault` is inside it**, at `MailVault.app/Contents/Helpers/mvault` (CLI-30): a Mac that has only the app from TestFlight can make an assistant and run its tools (`/Applications/MailVault.app/Contents/Helpers/mvault --as NAME mcp`). Xcode runs `scripts/bundle-mvault` after the app's own build phases (`spec` in `App/Project.lean`): it copies the command that `lake build mvault` made in `lean/`, signs it for the App Sandbox under the app's id with `.mvault`, and runs its `selftest`, so a build whose command does not start fails. It is in a sandbox of its own and shares nothing with the app but the vault: it signs in by itself (`mvault sign-in`) and reads and writes no file of the owner's. [VAULT.md](VAULT.md), "`mvault` inside the Mac app", says what it cannot do there. The app has no menu for it yet: the path is typed, or an alias made.
+
 **Keys.** The menu "Actions" lists those of what is on the screen. The same keys work on an iPad with a keyboard. A
 letter is a key beside the chord, on the same button (`Html.keys`); "Single-letter keys" in Settings turns the letters off
 on that device alone (a file `no-letters` in the app's folder, which signing out wipes with the rest, so the letters are

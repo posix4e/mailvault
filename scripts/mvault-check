@@ -136,6 +136,8 @@ try:
     got, _ = run("show", second, "--part", "1", "--to", out, typed=[words])
     check("an attachment comes out whole", open(out, "rb").read() == b"%PDF-1.4", got)
     check("and never over a file that is there", run("show", second, "--part", "1", "--to", out, typed=[words])[0]["error"] == "file-exists")
+    p = subprocess.run([MVAULT, "--origin", ORIGIN, "--stdin", "show", second, "--part", "1", "--to", "-"], input=(words + "\n").encode(), capture_output=True, timeout=120)
+    check("or to standard output, whole and alone, for an mvault that writes no file [CLI-30]", p.stdout == b"%PDF-1.4" and b'"bytes":8' in p.stderr and p.returncode == 0, [p.stdout, p.stderr])
 
     def inbox(): return [m["id"] for m in run("list", typed=[words])[0]["messages"]]
     got, _ = run("done", first, second, typed=[words])
@@ -427,13 +429,51 @@ try:
     fourth = mail("After revoking")
     check("the owner reads on", inbox()[0] == fourth)
 
+    # the owner's sign-in, by `mvault` itself: this check is the browser
+    def keychain(): return subprocess.run(["security", "find-generic-password", "-s", "MailVault sign-in", "-a", ORIGIN], capture_output=True).returncode == 0
+    def sign_in(astray=False):
+        p = subprocess.Popen([MVAULT, "--origin", ORIGIN, "sign-in"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**os.environ, "MAILVAULT_NO_BROWSER": "1"})
+        shown = ""
+        while "/local/oauth/authorize?" not in shown or not shown.endswith("\n"): shown += p.stderr.read(1)
+        page = [l for l in shown.split("\n") if "/local/oauth/authorize?" in l][0]
+        class Stay(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a): return None
+        try: urllib.request.build_opener(Stay).open(page, timeout=30); back = ""
+        except urllib.error.HTTPError as e: back = e.headers["location"]
+        other = 0
+        if astray:
+            try: urllib.request.urlopen(back.split("?")[0] + "?code=x&state=another", timeout=30)
+            except urllib.error.HTTPError as e: other = e.code
+        said_page = urllib.request.urlopen(back, timeout=30).read().decode()
+        out, err = p.communicate(timeout=60); said.extend([out, shown + err])
+        return json.loads(out), back, said_page, other
+    post("/local/signin", want=1)
+    got = run("list", typed=[words])[0]
+    check("where Cloudflare Access wants a sign-in, it says how to sign in [CLI-29]", got["error"] == "sign-in" and "`mvault sign-in`" in got["advice"], got)
+    post("/local/signin", life=0)
+    got, back, page, other = sign_in(astray=True)
+    check("sign-in: the browser comes back to this Mac alone, and somebody else's answer is not taken [CLI-29]",
+          got == {"ok": True, "signed in": True} and back.startswith("http://127.0.0.1:") and "Signed in" in page and other == 404, [got, back, page, other])
+    check("what is kept is in the Keychain, and the owner goes in by it", keychain() and inbox()[0] == fourth)
+    n = post("/local/signin")["renewed"]
+    check("about to run out, it is renewed by itself: each command had a new one [CLI-29]", n >= 2, n)
+    check("an assistant is not the owner's sign-in's to use", run("--as", name, "sign-in")[0]["error"] == "not-allowed")
+    post("/local/signin", end=1)
+    got = run("list", typed=[words])[0]
+    check("a sign-in that is over says to sign in again", got["error"] == "sign-in" and "`mvault sign-in`" in got["advice"], got)
+    post("/local/signin", life=900)
+    check("signed in again, it goes on", sign_in()[0]["ok"] and inbox()[0] == fourth)
+    check("sign-in --off forgets it here", run("sign-in", "--off")[0] == {"ok": True, "signed in": False} and not keychain() and run("list", typed=[words])[0]["error"] == "sign-in")
+    issued = post("/local/signin", want=0)["issued"]
+    check("and the vault is reached as before", inbox()[0] == fourth)
+
     # wrong passphrases, from several programs at once
     ps = [subprocess.Popen([MVAULT, "--origin", ORIGIN, "--stdin", "list"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(12)]
     answers = sorted(json.loads(p.communicate("not the passphrase\n")[0])["error"] for p in ps)
     check("twelve wrong at once are three tries [KEY-06]", answers == ["wait"] * 9 + ["wrong"] * 3, answers)
 
     everything = "".join(said)
-    check("no answer ever held the passphrase or the kit [CLI-12]", not any(x in everything for x in [old, new, words, kit, kit2, "local.secret"]))
+    check("no answer ever held the passphrase or the kit [CLI-12]", len(issued) >= 8 and not any(x in everything for x in [old, new, words, kit, kit2, "local.secret", *issued]))
     log.flush(); logged = open(log.name).read()
     check("nor did the vault's log hold a word of mail or an address", not any(x in logged for x in ["First light", "first words", "maya@", "owner@", "After the change"]), logged[-500:])
     os.killpg(server.pid, signal.SIGTERM); server.wait(); server = None
@@ -449,6 +489,7 @@ finally:
     if server: os.killpg(server.pid, signal.SIGTERM); server.wait()
     for n in helpers:
         for what in ["assistant", "service token"]: subprocess.run(["security", "delete-generic-password", "-s", f"MailVault {what} {ORIGIN}", "-a", n], capture_output=True)
+    subprocess.run(["security", "delete-generic-password", "-s", "MailVault sign-in", "-a", ORIGIN], capture_output=True)
     if bad and os.environ.get("KEEP"): print(f"kept: {tmp}")
     else: shutil.rmtree(tmp, ignore_errors=True)
 print(f"mvault-check: {'all hold' if not bad else f'{bad} FAILED'}")

@@ -66,7 +66,28 @@ In `lean/`: `Vault` is what every device does (keys, opening mail, the requests)
 
 **An assistant's credential is in the login Keychain**, with its key. Another program running as the owner may be able to take it, which making one says first (CLI-15).
 
-**Sign-in to a deployed vault is `cloudflared`'s**: `mvault` asks it for the token. Not tried yet against Access itself.
+**The owner's sign-in from `mvault`** (`mvault sign-in`, `lean/Mvault/SignIn.lean`, CLI-29) is the app's: `lean/Vault/Access.lean`, OAuth 2.1 against Cloudflare Access with PKCE. Where the app comes back to an address that Apple hands to it alone, `mvault` listens on `127.0.0.1`, on a port that is open for that one sign-in, and takes only an answer with that sign-in's state (RFC 8252). What comes of it is kept in the login Keychain under "MailVault sign-in", by the vault's address: a token for `Authorization`, and one to renew it, which is good for one use. Two `mvault`s renewing at once would end the sign-in for one of them, so the one that is refused reads the Keychain again and takes what the other kept. Neither token opens mail: every owner's command still asks for the passphrase. `mvault sign-in --off` forgets it on that Mac.
+
+For this the vault's Access application must manage OAuth, as it does for the app, and allow clients that come back to the Mac itself: `oauth_configuration.dynamic_client_registration.allow_any_on_loopback`, in Zero Trust under the application's OAuth settings. Until it does, `mvault sign-in` says so (the sign-in server answers `invalid_redirect_uri`). What that setting lets in is a program on the owner's own Mac that the owner then signs in for in their browser; a page elsewhere cannot receive what comes back to `127.0.0.1`. Not tried yet against Access itself with the setting on.
+
+A Mac that signed in with `cloudflared` before goes on as it did: with nothing kept by `mvault sign-in`, `mvault` asks `cloudflared` for the token.
+
+**`mvault` inside the Mac app** (CLI-30). The Mac app from TestFlight carries it at `MailVault.app/Contents/Helpers/mvault`, so a Mac with only the app has it:
+
+    alias mvault=/Applications/MailVault.app/Contents/Helpers/mvault
+    mvault --origin https://vault.example.com sign-in
+
+TestFlight takes a Mac app only if every program in it is in the App Sandbox, so this one is (`scripts/bundle-mvault`, `lean/native/mvault.entitlements`: outgoing connections, and listening, for the sign-in's way back). Its sandbox is its own, `~/Library/Containers/com.example.mailvault.mvault`, and it keeps nothing there. It uses the login Keychain as the `mvault` built from here does, and on the Mac where both were tried each read the assistants the other had made. What the sandbox takes away:
+
+| | In the app's `mvault` |
+|---|---|
+| `show ID --part N --to FILE` | writes no file of the owner's: `--to -` sends the attachment to standard output (`… --to - > file`), and the answer to standard error |
+| `draft --body FILE` | reads no file of the owner's: `--body -` (`… --body - < file`) |
+| `gmail connect --client FILE` | the same: `--client - < file` |
+| `import` | not there: it runs `cloudflared`, and a sandboxed program can run nothing outside its app |
+| `cloudflared`'s sign-in | not there, for the same reason: `mvault sign-in` |
+
+The command is 95 MB of the app: Lean's libraries are linked into it whole. The sandbox starts no program that carries no name, so `lean/lakefile.lean` links an Info.plist into every `mvault`; the name its sandbox goes by is the one it is signed under, the app's id with `.mvault`. `scripts/mac-check` runs it from the built app.
 
 **An assistant can have a service token instead** (CLI-17), since the owner's sign-in runs out about monthly. The owner makes one in Cloudflare Zero Trust for each assistant, adds a Service Auth policy for it to the vault's Access application, and puts its Client ID in the Worker's secret `ACCESS_SERVICE_CLIENT_IDS` (several are separated by commas). Then `mvault --as NAME token` asks for both halves, tries them on `/api/me`, and keeps them in the login Keychain. It passes Access and nothing more: every route still wants the assistant's own credential, and `person` routes refuse a service token. Revoking the assistant does not delete the token at Cloudflare: the owner does that. Not tried yet against Access itself.
 
