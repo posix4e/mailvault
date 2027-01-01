@@ -125,10 +125,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: journeys-1
-          # qa is links to the rest
+          # what the page of features is made from; the recordings are large and slow to fetch
           path: |
-            app/ios/build/journeys
-            !app/ios/build/journeys/qa
+            app/ios/build/journeys/journeys.json
+            app/ios/build/journeys/screenshots
           if-no-files-found: error
 
   app-2:
@@ -148,10 +148,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: journeys-2
-          # qa is links to the rest
+          # what the page of features is made from; the recordings are large and slow to fetch
           path: |
-            app/ios/build/journeys
-            !app/ios/build/journeys/qa
+            app/ios/build/journeys/journeys.json
+            app/ios/build/journeys/screenshots
           if-no-files-found: error
 
   app-pad:
@@ -171,10 +171,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: journeys-pad
-          # qa is links to the rest
+          # what the page of features is made from; the recordings are large and slow to fetch
           path: |
-            app/ios/build/journeys-pad
-            !app/ios/build/journeys-pad/qa
+            app/ios/build/journeys-pad/journeys.json
+            app/ios/build/journeys-pad/screenshots
           if-no-files-found: error
 
   app-mac:
