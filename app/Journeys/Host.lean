@@ -22,6 +22,7 @@ def v3 (name : String) (empty : Bool := false) : IO System := do
   return { passphrase
            openOn := fun p => launch <| [("MAILVAULT_TEST_ORIGIN", origin)] ++ (if p.new then [("MAILVAULT_TEST_RESET", "1")] else []) ++
              (match p.chooses with | some f => [("LEANNATIVE_PICK", f)] | none => []) ++
+             (if p.person then [("MAILVAULT_TEST_PERSON", "1")] else []) ++
              (if p.slowDownload then [("MAILVAULT_TEST_PAGE", "4"), ("MAILVAULT_TEST_HOLD", "1")] else [])
            deliver := fun _ to mail => do
              let file := (System.FilePath.mk out) / s!"{name}-{← IO.monoMsNow}.eml"
@@ -37,7 +38,14 @@ def v3 (name : String) (empty : Bool := false) : IO System := do
            owner := fun args => do
              let r ← IO.Process.run { cmd := "/bin/bash", args := #["-c", "printf '%s\\n' \"$0\" | \"$@\" 2>/dev/null", passphrase,
                (System.FilePath.mk (← env! "MAILVAULT_UI_FIXTURE")).parent.get!.parent.get! / "lean/.lake/build/bin/mvault" |>.toString, "--origin", origin, "--stdin"] ++ args.toArray }
-             return r.trimAscii.toString }
+             return r.trimAscii.toString
+           asker := fun who args => do
+             let mvault := (System.FilePath.mk (← env! "MAILVAULT_UI_FIXTURE")).parent.get!.parent.get! / "lean/.lake/build/bin/mvault" |>.toString
+             let child ← IO.Process.spawn { cmd := mvault, args := #["--origin", origin, "--stdin", "--as", who, "ask"] ++ args.toArray, stdin := .null, stdout := .piped, stderr := .null }
+             return do
+               let said ← child.stdout.readToEnd
+               discard child.wait
+               return said.trimAscii.toString }
 where
   curl (url : String) : IO String := IO.Process.run { cmd := "/usr/bin/curl", args := #["-sS", "-f", url] }
   hook (what out : String) : UI Unit := do

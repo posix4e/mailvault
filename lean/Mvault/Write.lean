@@ -106,7 +106,16 @@ def undraft (s : Server) (o : Options) (id : String) : Ask Json := do
 def did (s : Server) (o : Options) (name : String) : Ask Json := do
   let me ← session s o
   let some h := (← holders s me.credential).2.find? fun h => h.kind == "assistant" && (h.name == name || h.id == name) | fail "unknown" "There is no such assistant. `mvault devices` lists them."
-  s.json "GET" s!"/api/did?who={h.id}" me.credential
+  let j ← s.json "GET" s!"/api/did?who={h.id}" me.credential
+  -- what it asked to read, opened here: its words are sealed at the vault (CLI-26)
+  let asked := ((j.getObjValAs? (List Json) "asked").toOption.getD []).map fun a =>
+    let opened := do
+      let id ← (a.getObjValAs? String "id").toOption
+      Ask.openRequest me.ring id (← (a.getObjValAs? Nat "epoch").toOption) (← ofBase64? (← (a.getObjValAs? String "sealed").toOption))
+    Json.mkObj <| (["id", "at", "state", "by", "verdict"].filterMap fun k => (a.getObjVal? k).toOption.map (k, ·)) ++ match opened with
+      | some r => [("why", Json.str r.why), ("queries", toJson (r.queries.map (·.inWords)))]
+      | none => [("error", Json.str "could-not-be-opened")]
+  return j.setObjVal! "asked" (Json.arr asked.toArray)
 
 /-! ## Sending
 

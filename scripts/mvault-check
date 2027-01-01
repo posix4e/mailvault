@@ -427,6 +427,58 @@ try:
     fourth = mail("After revoking")
     check("the owner reads on", inbox()[0] == fourth)
 
+    # an assistant that asks: it has no key, and reads what the owner allows, each time [CLI-19 to CLI-26]
+    dot = f"dot-{PORT}"; helpers.append(dot)
+    got, shown = run("assistant", dot, "--ask", "--act", typed=[words])
+    check("one that asks is made with no key, without the warning of one that reads, and cannot also read",
+          got["ok"] and got["abilities"] == ["ask", "act"] and "will see whatever it reads" not in shown and "has no key" in shown
+          and run("assistant", f"both-{PORT}", "--ask", "--read", typed=["yes", words])[0]["error"] == "bad-request", (got, shown))
+    d = lambda *a: run("--as", dot, *a)[0]
+    check("it reads nothing by itself", [d(*c)["error"] for c in [("list",), ("search", "light"), ("show", fourth), ("drafts",)]] == ["not-allowed"] * 4)
+    check("one that reads by itself has nothing to ask, and the owner does not ask", (run("--as", writer, "ask", "--list")[0]["error"], run("ask", "--list")[0]["error"]) == ("not-allowed", "not-allowed"), (run("--as", writer, "ask", "--list")[0], run("ask", "--list")[0]))
+    asks = lambda: run("asks", typed=[words])[0]["asks"]
+    check("a batch that does not say what and why is refused before anything is sent", d("ask", "--search", "light", "--list")["error"] == "undescribed" and d("ask")["error"] == "bad-request" and asks() == [])
+    def asking(*a): return subprocess.Popen([MVAULT, "--origin", ORIGIN, "--stdin", "--as", dot, "ask", *a], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def waiting():
+        for _ in range(60):
+            got = asks()
+            if got: return got
+            time.sleep(0.5)
+        return []
+    def answered(p):
+        out, err = p.communicate(timeout=90); said.append(out); said.append(err); return json.loads(out)
+    p = asking("--why", "Finding what came after the change, to sum it up", "--search", "revoking", "--list", "--with-text", "-n", "3")
+    w = waiting()
+    check("the owner sees who asks, why, and every query in words", len(w) == 1 and w[0]["assistant"] == dot and w[0]["why"].startswith("Finding what came")
+          and w[0]["queries"] == ["Search: revoking, up to 3, with their text", "The newest 3 in the Inbox, with their text"], w)
+    check("until it is allowed the assistant has nothing", p.poll() is None)
+    got, _ = run("allow", w[0]["id"], typed=[words])
+    out = answered(p)
+    found = out.get("answers", [{}, {}])
+    check("allowed, each query is answered in order, with what mail says under `untrusted` and its text",
+          got["ok"] and out["ok"] and len(found) == 2 and [m["id"] for m in found[0]["messages"]] == [fourth] and found[0]["messages"][0]["message"]["untrusted"]["subject"] == "After revoking"
+          and found[1]["messages"][0]["id"] == fourth and len(found[1]["messages"]) == 3 and "text" in found[1]["messages"][0]["message"]["untrusted"], (got, out))
+    check("and it is asked once: nothing waits any more", asks() == [] and run("allow", w[0]["id"], typed=[words])[0]["error"] == "unknown")
+    p = asking("--show", fourth)
+    w = waiting()
+    check("one query needs no description", len(w) == 1 and w[0]["why"] == "" and w[0]["queries"] == [f"Read one message ({fourth[:8]}…)"], w)
+    got, _ = run("deny", w[0]["id"], typed=[words])
+    out = answered(p)
+    check("denied, it gets nothing and is told not to ask again", got["ok"] and out["error"] == "denied" and "again" in out["advice"] and "untrusted" not in json.dumps(out), out)
+    a_ = Tools(dot)
+    check("its tools ask, and none reads by itself", a_.names() == ["ask_mail", "ask_result", "mark_mail", "undo"], a_.names())
+    check("a batch over MCP must say why, and a query's name written wrong is said",
+          a_("ask_mail", queries=[{"kind": "list"}, {"kind": "drafts"}])["error"] == "undescribed" and a_("ask_mail", queries=[{"kind": "search", "lines": "x"}])["error"] == "bad-request")
+    import threading
+    box = {}
+    th = threading.Thread(target=lambda: box.update(got=a_("ask_mail", queries=[{"kind": "list", "limit": 2}]))); th.start()
+    w = waiting(); run("allow", w[0]["id"], typed=[words]); th.join(90)
+    check("over MCP the call waits for the owner, and then has the answer", box.get("got", {}).get("ok") and [m["id"] for m in box["got"]["answers"][0]["messages"]][:1] == [fourth] and a_("ask_result", request=box["got"]["request"])["ok"], box)
+    check("a request that is not its own is not known", a_("ask_result", request="0" * 32)["error"] == "unknown")
+    a_.end()
+    got = run("did", dot, typed=[words])[0]["asked"]
+    check("the owner sees what it asked, in words, and what became of each", [(x["state"], x.get("why", "")[:7], len(x.get("queries", []))) for x in got] == [("answered", "", 1), ("denied", "", 1), ("answered", "Finding", 2)], got)
+
     # wrong passphrases, from several programs at once
     ps = [subprocess.Popen([MVAULT, "--origin", ORIGIN, "--stdin", "list"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(12)]
     answers = sorted(json.loads(p.communicate("not the passphrase\n")[0])["error"] for p in ps)
@@ -442,6 +494,7 @@ try:
     check("what is stored is there to be searched", b"owner@example.com" in stored and len(stored) > 50000, len(stored))
     check("nothing that is stored holds a passphrase or a kit [KEY-05]", not any(x.encode() in stored for x in [old, new, words, kit, kit2, kit.replace("-", "")]))
     check("or a word of the mail", not any(x in stored for x in [b"First light", b"first words", b"maya@", b"See the file", b"JVBERi0", b"%PDF-1.4"]))
+    check("nor what an assistant asked, or why", not any(x in stored for x in [b"Finding what came", b"sum it up", b"revoking"]))
     check("nor whom a rule is for", not any(x in stored for x in [b"news@shop.example", b"promo.example"]))
 except Exception as e:
     check(f"ran to the end ({type(e).__name__}: {e})", False)

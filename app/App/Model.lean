@@ -199,6 +199,26 @@ structure Deed where
   act : String
   n : Nat
   ids : List String
+  /-- A request (CLI-26): what it said it was doing, and each query in words. -/
+  why : String := ""
+  queries : List String := []
+  deriving BEq, Repr, Inhabited
+
+/-- What an assistant asks to be allowed (CLI-20): who it is, what it says it is doing and why, each query in words, and
+what a model made of the two. Nothing here is mail. -/
+structure Asking where
+  id : String
+  who : String
+  name : String
+  why : String
+  queries : List String
+  /-- "": a model is being asked. `fits`, `differs`, `unsure`; `none`: it could not be checked (CLI-22). -/
+  verdict : String := ""
+  reason : String := ""
+  /-- Allow was chosen though the description does not fit: it is asked once more (CLI-24). -/
+  sure : Bool := false
+  /-- Allowed here, and being answered. -/
+  going : Bool := false
   deriving BEq, Repr, Inhabited
 
 /-- A list the owner gets mail from, as the vault counts it (UNS-07). -/
@@ -428,6 +448,10 @@ structure Model where
   unshown : Bool := false
   /-- The message whose notice was tapped, until it is on the screen (NTF-01). -/
   wanted : Option String := none
+  /-- An assistant's request on the screen, waiting for Allow or Deny (CLI-22). -/
+  request : Option Asking := none
+  /-- "Allow for 10 minutes": the assistant, by name too, and until when. Kept here alone, and gone when this locks (CLI-24). -/
+  trusted : Option (String × String × Nat) := none
   /-- Notices that woke the app, which iOS wants answered when their mail is here; and one came while mail was being
   fetched, which may have been asked for before that mail came. -/
   owed : List Nat := []
@@ -556,6 +580,17 @@ inductive Host where
   | again (gen tries : Nat)
   | front (now : Nat)
   | back
+  /-- No longer in front, and not yet in the background: another app's window, the app switcher, a call. -/
+  | aside
+  /-- The requests that wait, as the vault says now; the first is the oldest (CLI-23). -/
+  | asks (gen now : Nat) (waiting : List Asking)
+  | verdict (id verdict reason : String)
+  /-- A request was answered here, or could not be: `why` says so. -/
+  | allowed (gen : Nat) (id : String) (ten : Bool) (why : String)
+  /-- The notice "An assistant is asking" was tapped. -/
+  | askTapped
+  /-- Every five seconds while this device is in front. -/
+  | pulse
   | unlocked (gen : Nat) (me : String) (held : Held)
   /-- Rows opened after the start, some at a time, and whether these are the last (LST-21). -/
   | opened (rows : List Row) (whole : Bool)
@@ -731,6 +766,8 @@ inductive Msg where
   | cutTo (c : Cut) | openSplit (id : String) | cutAll | pinSplit | unpinSplit (id : String)
   /-- Everything a query finds, on the "Everything from…" preview, from ⌘K's bar (QCK-04, BULK-08). -/
   | findQuery (line : String)
+  /-- An assistant's request: allowed, also for ten minutes, or denied (CLI-24). -/
+  | askAllow (ten : Bool) | askDeny | endTrust
   deriving Inhabited
 
 inductive Cmd where
@@ -776,6 +813,16 @@ inductive Cmd where
   | bar (status : String) (needs locked : Bool) (login : Option Bool) | window | atLogin (on : Bool) | quit
   /-- The question whether the login starts MailVault is on the screen: it is not asked again. -/
   | offered
+  /-- Whether this device is in use: unlocked and in front (CLI-23). -/
+  | presence (front : Bool)
+  /-- Asks the vault which requests wait: `Host.asks`. Nothing is said when it cannot. -/
+  | asks (gen : Nat)
+  /-- Asks a model whether the description fits the queries: `Host.verdict` (CLI-22). -/
+  | judge (a : Asking)
+  /-- Allows a request, after Face ID, Touch ID or the passcode when `person`; runs it and seals the answer to its
+  assistant: `Host.allowed` (CLI-24, CLI-25). -/
+  | allow (gen : Nat) (a : Asking) (person ten : Bool)
+  | deny (gen : Nat) (id verdict : String)
   | tellMe (gen : Nat) (on : Bool) | seeNotices | answer (tags : List Nat) (got : Bool)
   /-- Every message of a list at the vault, paged whole: `Host.everyId`. -/
   | everyId (gen : Nat) (l : Lst) (why : String)

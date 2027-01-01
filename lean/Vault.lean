@@ -8,3 +8,4 @@ import Vault.Write
 import Vault.Fold
 import Vault.Search
 import Vault.Bulk
+import Vault.Ask

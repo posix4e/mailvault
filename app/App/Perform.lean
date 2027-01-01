@@ -8,6 +8,8 @@ import LeanNative.Native.Client.Pick
 import LeanNative.Native.Client.Push
 import LeanNative.Native.Client.WebAuth
 import App.Access
+import App.Judge
+import Vault.Ask
 import App.Letter
 import App.View
 import Std.Time
@@ -35,6 +37,9 @@ structure Test where
   home : Option System.FilePath := none
   /-- Files in that folder in place of the Keychain: a build that no team has signed is given none. -/
   noKeychain : Bool := false
+  /-- A Debug build's journey stands for the person where Allow asks for Face ID, Touch ID or the passcode: the
+  system's own sheet cannot be typed in by a test. -/
+  person : Bool := false
   deriving Inhabited
 
 structure Mine where
@@ -732,6 +737,80 @@ def shelf : IO Shelf := do
            keep := fun id b => do if (← dir.readDir).size < 200 then writeWhole (dir / id) b
            only := fun ids => do for f in ← dir.readDir do unless ids.contains f.fileName do try IO.FS.removeFile f.path catch _ => pure () }
 
+/-! ## What assistants ask (CLI-19 to CLI-26) -/
+
+/-- Whether this device is in use: unlocked and in front. While it is, the vault is asked every five seconds which
+requests wait, and that asking is what tells the vault so (CLI-23). -/
+initialize inFront : IO.Ref Bool ← IO.mkRef false
+/-- The requests that wait, as this device opened them; and those it has answered, which are not shown again. -/
+initialize askedHere : IO.Ref (List Vault.Ask.Waiting) ← IO.mkRef []
+initialize settledHere : IO.Ref (List String) ← IO.mkRef []
+
+def ASKS_EVERY : UInt32 := 5000
+
+private def sessionOf (m : Mine) : Session := { credential := m.device.secret, ring := m.device.ring }
+
+/-- Which requests wait. One that does not open, or is a batch that does not say what it is for, is denied here and
+never shown (CLI-21). Nothing is said when the vault cannot be reached: it is asked again soon. -/
+def askVault (fx : Fx) (gen : Nat) : IO Unit := do
+  let some m ← mine.get | return
+  let front ← inFront.get
+  let work : Ask Unit := do
+    let s ← server fx m.origin
+    let mut me := sessionOf m
+    let mut ws ← Vault.Ask.waiting s me (some front)
+    -- sealed to a key this device has not heard of: the keys are fetched again, once
+    if ws.any fun w => w.request.isNone && (me.ring.at w.epoch).isNone then
+      let j ← keysOf s m.device
+      let ring ← ringOf j m.device
+      mine.modify fun x => x.map fun x => { x with device := { x.device with ring } }
+      writeWhole ((← root) / "keys.json") j.compress.toUTF8
+      me := { me with ring }
+      ws ← Vault.Ask.waiting s me (some front)
+    let settled ← settledHere.get
+    let mut good := []
+    for w in ws do
+      if settled.contains w.id then continue
+      match w.request with
+      | some r => good := good ++ [(w, r)]
+      | none =>
+        settledHere.modify (w.id :: ·)
+        Vault.Ask.decide s me w.id false
+    askedHere.set (good.map (·.1))
+    fx.post (.asks gen (← (now : IO _)) (good.map fun (w, r) => { id := w.id, who := w.who, name := w.name, why := r.why, queries := r.queries.map (·.inWords) }))
+  discard <| IO.asTask (prio := .dedicated) do discard <| (try work.run catch _ => pure (.ok ()))
+
+/-- Allowed: the person first, unless this assistant is allowed for ten minutes; then the vault is told, so that one
+device alone runs it; then it is run here and its answer sealed to the assistant (CLI-24, CLI-25). -/
+def allowAsk (fx : Fx) (gen : Nat) (a : Asking) (person ten : Bool) : IO Unit := do
+  let said (why : String) := fx.post (.allowed gen a.id false why)
+  if person && !(← test.get).person then
+    match ← call fx (Client.Auth.authenticate s!"Allow what {a.name} asks") with
+    | .error e => return ← said (if e.kind == .cancelled then "Not allowed: nothing was answered." else "Allowing an assistant's request needs Face ID, Touch ID or this device's passcode.")
+    | .ok _ => pure ()
+  let some m ← mine.get | return ← said "This device is locked."
+  let some w := (← askedHere.get).find? (·.id == a.id) | return ← said s!"What {a.name} asked is no longer waiting."
+  let some r := w.request | return ← said s!"What {a.name} asked could not be opened."
+  settledHere.modify (a.id :: ·)
+  let work : Ask Unit := do
+    let s ← server fx m.origin
+    let me := sessionOf m
+    Vault.Ask.decide s me a.id true (if a.verdict.isEmpty then "none" else a.verdict)
+    Vault.Ask.fulfil s me w r (← (zoneAt fx : IO _)) (← (now : IO _)) (← (shelf : IO _))
+  match ← (try work.run catch _ => pure (.error ⟨"failed", ""⟩)) with
+  | .ok () => fx.post (.allowed gen a.id ten "")
+  | .error f => said (match f.code with
+    | "already" | "gone" | "unknown" => s!"What {a.name} asked was answered on another device, or waited too long."
+    | _ => s!"What {a.name} asked could not be answered, so it got nothing. It may ask again.")
+
+def denyAsk (fx : Fx) (id verdict : String) : IO Unit := do
+  settledHere.modify (id :: ·)
+  let some m ← mine.get | return
+  discard <| (try (do Vault.Ask.decide (← server fx m.origin) (sessionOf m) id false verdict : Ask Unit).run catch _ => pure (.ok ()))
+
+/-- A tapped notice that says an assistant is asking. Nothing else is taken from it. -/
+def asking? (payload : Json) : Bool := (payload.getObjValAs? Bool "ask").toOption == some true
+
 def searchMail (fx : Fx) (gen token : Nat) (line : String) (zone : Int) (now want : Nat) : IO Unit := do
   looking.set token
   vaulted fx gen "search" fun s me _ => do
@@ -842,7 +921,8 @@ def boot (fx : Fx) : IO Unit := do
   let debug := ((← IO.wait (← fx.ask "build" .null)).getObjValAs? Bool "debug").toOption.getD false
   if debug then
     test.set { origin := ← IO.getEnv "MAILVAULT_TEST_ORIGIN", page := ((← IO.getEnv "MAILVAULT_TEST_PAGE").bind (·.toNat?)).getD 100,
-               hold := (← IO.getEnv "MAILVAULT_TEST_HOLD").isSome, noKeychain := (← IO.getEnv "MAILVAULT_TEST_NO_KEYCHAIN").isSome }
+               hold := (← IO.getEnv "MAILVAULT_TEST_HOLD").isSome, noKeychain := (← IO.getEnv "MAILVAULT_TEST_NO_KEYCHAIN").isSome,
+               person := (← IO.getEnv "MAILVAULT_TEST_PERSON").isSome }
   let paths ← IO.wait (← fx.ask "paths" .null)
   let dir (k : String) := (paths.getObjValAs? String k).toOption.getD "."
   if debug then if let some name ← IO.getEnv "MAILVAULT_TEST_HOME" then test.modify ({ · with home := some ((dir "support" : System.FilePath) / name) })
@@ -890,6 +970,11 @@ def boot (fx : Fx) : IO Unit := do
     fx.post (.login (← loginNow fx))
     if device matches .ok _ then offerLogin fx
   if debug then if let some lines ← IO.getEnv "MAILVAULT_TEST_SAY" then discard <| IO.asTask (prio := .dedicated) (drive fx lines)
+  -- while this device is in use, which requests wait; the model's generation is the step function's to check
+  discard <| IO.asTask (prio := .dedicated) do
+    repeat
+      IO.sleep ASKS_EVERY
+      if ← inFront.get then fx.post .pulse
   repeat
     IO.sleep 60000
     fx.post (.tick (← now) (← zoneAt fx))
@@ -1523,8 +1608,15 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
   | .devices gen => deviceList fx gen
   | .did gen id => vaulted fx gen "did" fun s me _ => do
       let j ← s.json "GET" s!"/api/did?who={id}" me.credential
-      fx.post (.did ((← field (α := List Json) j "did").filterMap fun d => do
-        return { at' := ← (d.getObjValAs? Nat "at").toOption, act := ← (d.getObjValAs? String "act").toOption, n := (d.getObjValAs? Nat "n").toOption.getD 0, ids := (d.getObjValAs? (List String) "ids").toOption.getD [] }))
+      let did : List Deed := (← field (α := List Json) j "did").filterMap fun d => do
+        return { at' := ← (d.getObjValAs? Nat "at").toOption, act := ← (d.getObjValAs? String "act").toOption, n := (d.getObjValAs? Nat "n").toOption.getD 0, ids := (d.getObjValAs? (List String) "ids").toOption.getD [] }
+      -- what it asked to read (CLI-26): its words are sealed at the vault, and opened here
+      let asked : List Deed := ((j.getObjValAs? (List Json) "asked").toOption.getD []).filterMap fun d => do
+        let id ← (d.getObjValAs? String "id").toOption
+        let r := do Vault.Ask.openRequest me.ring id (← (d.getObjValAs? Nat "epoch").toOption) (← ofBase64? (← (d.getObjValAs? String "sealed").toOption))
+        return { at' := ← (d.getObjValAs? Nat "at").toOption, act := s!"asked-{← (d.getObjValAs? String "state").toOption}", n := (d.getObjValAs? Nat "queries").toOption.getD 0, ids := [],
+                 why := (r.map (·.why)).getD "", queries := ((r.map (·.queries)).getD []).map (·.inWords) }
+      fx.post (.did (((did ++ asked).toArray.qsort (fun a b => a.at' > b.at')).toList.take 200))
   | .revoke gen id name => slow do
       -- the person, each time (KEY-18)
       match ← call fx (Client.Auth.authenticate s!"Remove {name} from the vault") with
@@ -1537,6 +1629,16 @@ def runCmd (c : Cmd) (fx : Fx) : IO Unit := do
       IO.FS.writeFile (← askedLogin) ""
       discard <| call fx (Client.Mac.startAtLogin on); fx.post (.login (← loginNow fx))
   | .offered => do IO.FS.writeFile (← askedLogin) ""
+  | .presence front => do
+      inFront.set front
+      -- the vault is told at once that this device stepped aside: the next request goes to every device
+      if !front then askVault fx 0
+  | .asks gen => askVault fx gen
+  | .judge a => slow do
+      let c ← Judge.check fx a.why a.queries
+      fx.post (.verdict a.id c.verdict c.reason)
+  | .allow gen a person ten => slow (allowAsk fx gen a person ten)
+  | .deny _ id verdict => slow (denyAsk fx id verdict)
   | .letters on => do if on then (try IO.FS.removeFile (← noLetters) catch _ => pure ()) else IO.FS.writeFile (← noLetters) ""
   | .tellMe gen on => tellMe fx gen on
   | .seeNotices => slow do fx.post (.notices (← (← switch).pathExists) (← shows fx))
@@ -1552,10 +1654,11 @@ def app : Native.App Model Msg Cmd Host :=
       | .received tag _ _ => some (.noticed (some tag))
       | .presented _ => some (.noticed none)
       | .expired tag => some (.overdue tag)
-      | .opened p => if (p.getObjValAs? Bool "problem").toOption == some true then some .problem else (noticed? p).map .tapped
+      | .opened p => if (p.getObjValAs? Bool "problem").toOption == some true then some .problem else if asking? p then some .askTapped else (noticed? p).map .tapped
       else match (j.getObjValAs? String "scene").toOption with
       | some "active" => some (.front 0)
       | some "background" => some .back
+      | some "inactive" => some .aside
       | _ => none }
 
 initialize Native.register app

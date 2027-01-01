@@ -3,7 +3,7 @@
 Written by `npm run spec` from [SPEC.md](SPEC.md) and the titles of the tests and journeys. Do not edit.
 A file here names the entry in a title. Whether it passes is for CI to say.
 
-178 of 209 entries are cited.
+185 of 217 entries are cited.
 
 | Phase | Entries | Cited | Finished |
 |---|---|---|---|
@@ -14,7 +14,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | 6 | 5 | 0 | no |
 | 7 | 1 | 0 | no |
 | 8 | 3 | 0 | no |
-| 9 | 36 | 36 | no |
+| 9 | 44 | 43 | no |
 
 ## SEAL
 
@@ -285,6 +285,14 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | CLI-16 | 2 | `scripts/mvault-check` |
 | CLI-17 | 9 | `scripts/mvault-check` |
 | CLI-18 | 9 | `scripts/mvault-check` |
+| CLI-19 | 9 | `test/workers/asks.test.ts` |
+| CLI-20 | 9 | `app/Journeys/Asking.lean` |
+| CLI-21 | 9 | `app/Journeys/Asking.lean` |
+| CLI-22 | 9 | `app/Journeys/Asking.lean` |
+| CLI-23 | 9 | `app/Journeys/Asking.lean` |
+| CLI-24 | 9 | none |
+| CLI-25 | 9 | `app/Journeys/Asking.lean` |
+| CLI-26 | 9 | `app/Journeys/Asking.lean` |
 
 ## MIG
 

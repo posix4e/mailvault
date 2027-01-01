@@ -1,5 +1,5 @@
 import Mvault.Mac
-import Vault.Search
+import Vault.Ask
 import Std.Time
 
 /-! # `mvault`
@@ -20,6 +20,11 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
     revoke ID... | --all             shuts devices or assistants out
     assistant NAME --read --act --draft [--on DEVICE]
                                      makes an assistant's credential, with those abilities, in this Mac's Keychain
+    assistant NAME --ask [--act] [--draft]
+                                     one that has no key and reads nothing by itself: each thing it asks to read waits
+                                     until you allow it in the app on your phone or Mac, or here with `allow`
+    asks                             what assistants are asking to read right now
+    allow ID | deny ID               allows one request, which is then run here and answered, or refuses it
                                      (--on: what `devices` calls this Mac; when that is shut out, so is the assistant)
     import --sign-in                 signs in to the MailVault used until now, to read from it
     import --try N                   reads N messages there from all the years, sends nothing, and says how long all would take
@@ -69,6 +74,11 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
     undraft ID                       deletes it
 
   An assistant alone:
+    --as ASSISTANT ask [--why TEXT] [--search WORDS]... [--show ID]... [--list] [--drafts] [-n N] [--with-text]
+                                     for one made with --ask: asks the owner to let it read that, and waits for the
+                                     answer. More than one query is a batch, and must say with --why what it is doing
+                                     and why. --with-text: the text of what a search or the list finds, 10 at most.
+                                     --show ID --part N: an attachment
     --as ASSISTANT mcp               its commands as tools for a program on this Mac, such as Claude Code, over MCP on
                                      standard input and output; none of them sends
 
@@ -89,8 +99,8 @@ structure Options where
   written : Option String := none
 
 /-- `--name` with a value, or alone. -/
-private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply"]
-private def alone : List String := ["--own", "--all", "--read", "--act", "--draft", "--sign-in", "--off", "--preview-off", "--done", "--expire30"]
+private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply", "--why", "--search", "--show"]
+private def alone : List String := ["--own", "--all", "--read", "--act", "--draft", "--sign-in", "--off", "--preview-off", "--done", "--expire30", "--ask", "--list", "--drafts", "--with-text"]
 
 def parse (args : List String) (o : Options := {}) : Except String Options :=
   match args with
@@ -318,8 +328,10 @@ A lost device may still show the mail it already had: this cannot take that back
   return Json.mkObj [("ok", true), ("revoked", toJson ids)]
 
 def assistant (s : Server) (o : Options) (name : String) : Ask Json := do
-  let abilities := ["read", "draft", "act"].filter fun a => o.flags.contains ("--" ++ a)
-  if abilities.isEmpty then fail "bad-request" "Say what it may do: --read, --draft, --act."
+  let abilities := ["read", "ask", "draft", "act"].filter fun a => o.flags.contains ("--" ++ a)
+  if abilities.isEmpty then fail "bad-request" "Say what it may do: --read or --ask, --draft, --act."
+  -- one that asks has no key, so it cannot also read by itself (CLI-19)
+  if abilities.contains "read" && abilities.contains "ask" then fail "bad-request" "--read or --ask, not both: with --ask it reads only what you allow, each time."
   if (← (Mac.keychainGet (service s) name : IO _)).isSome then fail "name-taken" "This Mac has an assistant of that name for this vault. Revoke it first, or choose another name."
   if abilities.contains "read" then
     tell "With --read, the service that runs this assistant will see whatever it reads.
@@ -335,6 +347,7 @@ A hostile program running as you on this Mac could take its key, and read the ma
       | _ => fail "bad-request" s!"The vault has several devices called \"{d}\". Give its id, from `mvault devices`."
     | none => match devices.filter (·.name == "Mac") with | [h] => pure (some h) | _ => pure none
   let h ← addAssistant s me name abilities (on.map (·.id))
+  if abilities.contains "ask" then tell "It has no key. What it asks to read waits for you in the app, or for `mvault allow`, each time."
   tell <| match on with
     | some d => s!"If \"{d.name}\" is removed from the vault, this assistant goes with it."
     | none => "It belongs to none of the vault's devices: it stays until you remove it by itself."
@@ -344,30 +357,13 @@ A hostile program running as you on this Mac could take its key, and read the ma
 
 /-! ## Mail -/
 
-private def nat (j : Json) (n : String) : Option Nat := (j.getObjValAs? Nat n).toOption
-
 def nowMs : IO Nat := do
   let t ← Std.Time.Timestamp.now
   return t.toMillisecondsSinceUnixEpoch.val.toNat
 
-/-- What came from outside is under `untrusted` and nowhere else (CLI-11). -/
-def itemJson (i : Item) : Json :=
-  let facts := ["arrived", "expires", "done", "snooze", "toread", "junk", "kept", "addresses"].filterMap fun k => ((i.json.getObjVal? k).toOption.map (k, ·))
-  Json.mkObj ([("id", Json.str i.id)] ++ facts ++ match i.envelope with
-    | some e => [("untrusted", Json.mkObj (["from", "subject", "preview", "attachments"].filterMap fun k => (e.getObjVal? k).toOption.map (k, ·)))]
-    | none => [("error", "could-not-be-opened")])
-
 def list (s : Server) (o : Options) : Ask Json := do
   let n := ((o.values.lookup "-n").bind (·.toNat?)).getD 20
-  let me ← session s o
-  let all ← newest s me
-  let now ← (nowMs : IO _)
-  let inbox := all.filter fun i =>
-    ((i.json.getObjValAs? String "folder").toOption == some "in" || (i.json.getObjValAs? Bool "returned").toOption == some true) && (i.json.getObjValAs? Bool "boxed").toOption != some true && (nat i.json "done").isNone && (nat i.json "snooze").all (· ≤ now)
-      && (i.json.getObjValAs? String "junk").toOption.isNone && (nat i.json "expires").all (· > now)
-  return Json.mkObj [("ok", true), ("messages", Json.arr ((inbox.extract 0 n).map itemJson)),
-    -- The vault gives its newest 500: older mail may be in the Inbox too, and the answer says so.
-    ("incomplete", Json.bool (inbox.size > n || all.size ≥ 500))]
+  Ask.listed s (← session s o) (← (nowMs : IO _)) n
 
 /-- How far this Mac's clock is ahead of UTC. -/
 private def zone : IO Int := do
@@ -379,23 +375,13 @@ private def zone : IO Int := do
 /-- The same search as the app's (SRCH-10). -/
 def findLine (s : Server) (o : Options) (line : String) (shelf : Shelf := {}) (told : Progress → IO Bool := fun _ => pure true) : Ask Json := do
   let n := ((o.values.lookup "-n").bind (·.toNat?)).getD 20
-  let q := Vault.parse (← (zone : IO _)) line
-  if q.isEmpty then fail "bad-request" "Say what to look for."
-  let me ← session s o
-  let p ← Vault.search s me q (← (nowMs : IO _)) n shelf told
-  let items ← (p.items.extract 0 n).mapM fun i => do
-    let id ← field (α := String) i "id"
-    return itemJson { id, json := i, envelope := openEnvelope me.ring id (← field i "epoch") (← bytesField i "envelope") }
-  -- it says how far it looked, and never that there is nothing while there is more to look through (SRCH-06)
-  return Json.mkObj ([("ok", Json.bool true), ("messages", Json.arr items), ("incomplete", Json.bool (!p.whole || p.items.size > n)), ("looked", toJson p.looked), ("of", toJson p.total)] ++
-    (p.oldest.map fun t => ("lookedBackTo", toJson t)).toList)
+  if (Vault.parse 0 line).isEmpty then fail "bad-request" "Say what to look for."
+  Ask.found s (← session s o) (← (zone : IO _)) line (← (nowMs : IO _)) n false shelf told
 
 def find (s : Server) (o : Options) (said : List String) : Ask Json :=
   -- the shell has taken the quotes away from what stood in them
   findLine s o <| " ".intercalate (said.map fun w => if w.contains ' ' && !w.contains '"' then
     (match w.splitOn ":" with | [f, v] => if f.contains ' ' then s!"\"{w}\"" else s!"{f}:\"{v}\"" | _ => s!"\"{w}\"") else w)
-
-private def TEXT_LIMIT : Nat := 100000
 
 def «show» (s : Server) (o : Options) (id : String) : Ask Json := do
   let me ← session s o
@@ -408,14 +394,7 @@ def «show» (s : Server) (o : Options) (id : String) : Ask Json := do
     if ← System.FilePath.pathExists file then fail "file-exists" "There is a file of that name already. Choose another."
     (IO.FS.writeBinFile file bytes : IO _)
     return Json.mkObj [("ok", true), ("file", file), ("bytes", bytes.size)]
-  | none =>
-    let some body := ((m.part 0).bind String.fromUTF8?).bind (Json.parse · |>.toOption) | fail "damaged" "This message could not be opened. The others are not touched."
-    let text := (body.getObjValAs? String "text").toOption.getD ""
-    let header (n : String) := ((body.getObjValAs? (Array (Array String)) "headers").toOption.getD #[]).findSome? fun h => if h.getD 0 "" == n then h[1]? else none
-    let parts := (m.parts.extract 1 (m.parts.size - 1)).mapIdx fun i p => Json.mkObj [("part", toJson (i + 1)), ("name", p.name), ("type", p.type), ("bytes", p.bytes)]
-    return Json.mkObj [("ok", true), ("id", id), ("cut", Json.bool (text.length > TEXT_LIMIT)), ("untrusted", Json.mkObj
-      [("from", toJson (header "from")), ("to", toJson (header "to")), ("date", toJson (header "date")), ("subject", toJson (header "subject")),
-       ("text", (text.take TEXT_LIMIT).toString), ("attachments", Json.arr parts)])]
+  | none => Ask.shown id m
 
 /-- A time as a person here writes it, or milliseconds. -/
 def timeOf (t : String) : Ask Nat := do
@@ -442,5 +421,107 @@ def act (s : Server) (o : Options) (what : String) (ids : List String) : Ask Jso
   let op := hexOf (← (random 16 : IO _))
   let j ← s.json "POST" "/api/ops" me.credential (Json.mkObj [("op", op), ("do", Json.mkObj body)])
   return Json.mkObj [("ok", true), ("operation", op), ("changed", ← field (α := Json) j "changed"), ("skipped", ← field (α := Json) j "skipped")]
+
+/-! ## Asking (CLI-19 to CLI-26)
+
+An assistant made with `--ask` holds no key. It seals what it wants to read to the vault's newest key and waits; one of the
+owner's devices, or the owner here, allows it, runs it and seals the answer to the assistant (lean/Vault/Ask.lean). -/
+
+/-- What `ask` was told to ask for, in the order it was said: searches and messages first, then the list and the drafts. -/
+def requestOf (o : Options) : Ask Ask.Request := do
+  let n := ((o.values.lookup "-n").bind (·.toNat?)).getD 20
+  let text := o.flags.contains "--with-text"
+  let part ← match o.values.lookup "--part" with
+    | none => pure none
+    | some p => match p.toNat? with | some i => pure (some i) | none => fail "bad-request" "--part takes the number that the message's answer gives."
+  let named := o.values.reverse.filterMap fun (k, v) =>
+    if k == "--search" then some (Ask.Query.search v n text) else if k == "--show" then some (match part with | some i => Ask.Query.attachment v i 0 | none => Ask.Query.open v) else none
+  return { why := (o.values.lookup "--why").getD "", queries := named ++ (if o.flags.contains "--list" then [.list n text] else []) ++ (if o.flags.contains "--drafts" then [.drafts] else []) }
+
+/-- What this Mac keeps for the assistant that asks: its credential, its id and its own key, which opens its answers. -/
+structure Asker where
+  credential : ByteArray
+  id : String
+  key : PrivateKey
+
+def asker (s : Server) (o : Options) : Ask Asker := do
+  let some name := o.as' | fail "not-allowed" "Say as which assistant: `mvault --as NAME ask`. The owner reads with `list`, `search` and `show`."
+  let j ← keptFor s name
+  let some key := PrivateKey.ofBytes? (← bytesField j "key") | fail "no-assistant" "Its credential cannot be read. Make it again."
+  return { credential := ← bytesField j "secret", id := ← field j "id", key }
+
+/-- Sends a request. Nothing comes back but its id: the answer is the owner's to allow. -/
+def sendAsk (s : Server) (a : Asker) (r : Ask.Request) : Ask String := do
+  -- a batch says what it is doing and why, before anything leaves this Mac (CLI-21)
+  if let some w := r.wrong then fail (if r.queries.length > 1 && !r.described then "undescribed" else "bad-request") w
+  let k ← orAsks (s.json "GET" "/api/asks/key" a.credential)
+  let epoch ← field (α := Nat) k "epoch"
+  let id ← (newId : IO _)
+  let some sealed ← (Ask.sealRequest epoch ⟨← bytesField k "public"⟩ id r : IO _) | fail "unavailable" "The request could not be sealed."
+  discard <| orAsks <| s.json "POST" "/api/asks" a.credential (Json.mkObj [("id", id), ("epoch", epoch), ("sealed", toBase64 sealed), ("queries", r.queries.length), ("described", Json.bool r.described)])
+  return id
+where
+  orAsks (x : Ask Json) : Ask Json := do
+    try x catch f => match f.code with
+      | "not-allowed" => fail "not-allowed" "This assistant was not made with --ask. One that reads by itself uses `list`, `search` and `show`."
+      | "too-many" => fail "too-many" "Five of its requests are waiting for the owner already. Wait for those."
+      | "undescribed" => fail "undescribed" "A batch says what it is doing and why: give `why`."
+      | _ => throw f
+
+/-- Waits for what became of a request, at most `patience` milliseconds: the answer, opened; or that it was denied or ran
+out; or, when the owner has not decided by then, that it still waits. -/
+partial def collect (s : Server) (a : Asker) (id : String) (patience : Nat) : Ask Json := do
+  let end' := (← (IO.monoMsNow : IO _)) + patience
+  let rec wait : Ask Json := do
+    let j ← s.json "GET" s!"/api/asks/{id}" a.credential
+    match ← field (α := String) j "state" with
+    | "answered" =>
+      let sealed ← try s.raw "GET" s!"/api/answers/{id}" a.credential catch _ => fail "gone" "The answer was kept ten minutes and is gone. Ask again."
+      let some answer := Ask.openAnswer a.key id a.id sealed | fail "damaged" "The answer does not open with this assistant's key. Nothing of it is shown."
+      return Json.mkObj [("ok", true), ("request", id), ("answers", (answer.getObjVal? "answers").toOption.getD (Json.arr #[]))]
+    | "denied" => fail "denied" "The owner did not allow this. Do not ask for it again unless they say so."
+    | "expired" => fail "timed-out" "Nobody allowed it within two minutes, so it was refused. The owner allows a request in MailVault on their phone or Mac."
+    | _ =>
+      if (← (IO.monoMsNow : IO _)) ≥ end' then
+        return Json.mkObj [("ok", true), ("state", "waiting"), ("request", id), ("advice", "The owner has not answered yet. Ask for the result of this request again; do not send it anew.")]
+      (IO.sleep 2000 : IO _)
+      wait
+  wait
+
+/-- Five minutes: two to be allowed, two to be answered, and a little. -/
+def ASK_PATIENCE : Nat := 5 * 60 * 1000
+
+def askFor (s : Server) (o : Options) : Ask Json := do
+  let a ← asker s o
+  let r ← requestOf o
+  let id ← sendAsk s a r
+  tell "Waiting for the owner to allow it in MailVault…"
+  collect s a id ASK_PATIENCE
+
+private def requestJson (r : Ask.Request) : List (String × Json) := [("why", r.why), ("queries", toJson (r.queries.map (·.inWords)))]
+
+def asks (s : Server) (o : Options) : Ask Json := do
+  let ws ← Ask.waiting s (← session s o)
+  return Json.mkObj [("ok", true), ("asks", Json.arr (ws.map fun w => Json.mkObj <| [("id", Json.str w.id), ("assistant", Json.str w.name), ("at", toJson w.at')] ++ match w.request with
+    | some r => requestJson r
+    | none => [("error", Json.str "could-not-be-opened")]).toArray)]
+
+/-- The owner allows one request here, as the app does on a device: it is claimed, run, sealed to that assistant and sent.
+Or denies it. One that does not open, or is a batch that does not say why, can only be denied. -/
+def decide (s : Server) (o : Options) (id : String) (allow : Bool) : Ask Json := do
+  let me ← session s o
+  let some w := (← Ask.waiting s me).find? (·.id == id) | fail "unknown" "No such request is waiting. `mvault asks` lists them; one that waited two minutes is gone."
+  let say (allow : Bool) := discard <| s.json "POST" "/api/asks/decide" me.credential (Json.mkObj [("id", id), ("allow", allow), ("verdict", "none")])
+  if !allow then
+    say false
+    return Json.mkObj [("ok", true), ("denied", id)]
+  let some r := w.request | do
+    say false
+    fail "bad-request" "This request does not open, or does not say what the vault was told it says. It was denied."
+  say true
+  let answer ← Ask.answerOf s me (← (zone : IO _)) (← (nowMs : IO _)) r
+  let some sealed ← (Ask.sealAnswer w.pub id w.who answer : IO _) | fail "unavailable" "The answer could not be sealed."
+  discard <| s.raw "POST" s!"/api/answers?id={id}" me.credential none #[] sealed
+  return Json.mkObj ([("ok", Json.bool true), ("allowed", Json.str id), ("assistant", Json.str w.name)] ++ requestJson r)
 
 end Mvault

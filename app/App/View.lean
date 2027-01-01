@@ -596,6 +596,9 @@ def deedText (m : Model) (d : Deed) : String :=
   let what := match d.act with
     | "draft" => "Wrote a draft" | "done" => "Marked done" | "undone" => "Put back in the Inbox" | "snooze" => "Snoozed" | "unsnooze" => "Ended a snooze" | "toread" => "Marked to read"
     | "untoread" => "Took a to-read mark away" | "keep" => "Kept" | "unkeep" => "No longer kept" | "restore" => "Restored" | "sweep" => "Marked the Inbox done" | "undo" => "Took back what it did" | a => a
+  if d.act.startsWith "asked" then (match d.act with
+    | "asked-answered" => "Asked, and was answered" | "asked-denied" => "Asked, and was denied" | "asked-expired" => "Asked, and got nothing in time"
+    | "asked-claimed" => "Asked, and is being answered" | _ => "Asked, and waits") ++ s!": {plural d.n "query" "queries"}" else
   let of := if d.act == "draft" then (match d.ids.head?.bind m.paper with | some p => s!": {if p.draft.subject.isEmpty then "(no subject)" else p.draft.subject}" | none => "")
     else match d.n, d.ids with
     | 1, [id] => s!": {m.subject id}"
@@ -607,8 +610,9 @@ def didView (m : Model) : H :=
   .screen m.whose (some (.page .devices))
     [ match m.deeds with
       | none => if m.error.isEmpty then .progress "Asking the vault" else .identified "error" (Html.tone .negative (.text m.error .footnote))
-      | some [] => .empty "It has done nothing yet" "sparkles" "Reading is not written down." []
-      | some ds => .list [ .section "" "The newest 200. Reading is not written down." (ds.map fun d => .col [ .text (deedText m d) .body, quiet (.text (longTime m.zone d.at') .caption) ]) ] ]
+      | some [] => .empty "It has done nothing yet" "sparkles" "Reading is not written down; what it asked to read is." []
+      | some ds => .list [ .section "" "The newest 200. Reading is not written down; what it asked to read is." (ds.map fun d => .col ([ .text (deedText m d) .body ] ++
+        some' (!d.why.isEmpty) (.text d.why .footnote) ++ d.queries.map (fun q => quiet (.text q .caption)) ++ [ quiet (.text (longTime m.zone d.at') .caption) ])) ] ]
     (largeTitle := false) (depth := 3)
 
 def syncsView (m : Model) : H :=
@@ -635,13 +639,68 @@ def caughtView (m : Model) : H :=
   let rows := m.caught.filterMap fun id => (m.held.rows[id]?).map fun r => (r, m.held.marks r)
   .screen "Caught" (some (.page .blocked)) [ .list [ .section "" "" (rows.map fun (r, k) => rowView m r k) ] ] (largeTitle := false) (depth := 3)
 
+/-! ## What an assistant asks -/
+
+/-- Whether another sheet or question has the screen: a request waits its turn behind it. -/
+def taken (m : Model) : Bool := m.ask != .none || !m.snoozing.isEmpty || !m.keeping.isEmpty || m.mailboxes || m.command.isSome
+
+/-- What a model made of a request, in words. It is never said to fit unless a model said so (CLI-22). -/
+def verdictText (a : Asking) : String := match a.verdict with
+  | "" => "Asking a model whether the description fits"
+  | "fits" => "A model finds that the description fits what it would run."
+  | "differs" => "A model finds that the description does not fit what it would run."
+  | "unsure" => "A model could not tell whether the description fits what it would run."
+  | _ => "Could not be checked: no model answered on this device."
+
+/-- An assistant's request: who asks, what it says it is doing and why, every query in words, what a model made of
+them, and Allow or Deny. No word of mail is here. Closing it denies (CLI-22, CLI-24). -/
+def askingSheet (m : Model) : H :=
+  match m.request with
+  | none => .spacer
+  -- one answered without asking is not put on the screen: the banner says whose are
+  | some a => if taken m || (a.going && m.trusted.any (·.1 == a.who)) then .spacer else
+    .sheet s!"{a.name} is asking" (if a.going then none else some .askDeny)
+      [ .list
+        [ .section "What it says it is doing" "" [ .identified "ask-why" (.text (if a.why.isEmpty then "It gave no description: it is one query." else a.why) .body) ],
+          .section "What it would run" "It gets the answer, and nothing else. It holds no key to your mail." (a.queries.map fun q => .text q .body),
+          .section "Checked by a model" "The model was shown the two parts above and no mail. The assistant wrote both, so this is advice."
+            ([ .identified "ask-verdict" (if a.verdict.isEmpty then .progress (verdictText a) else if a.verdict == "differs" then Html.tone .negative (.text (verdictText a) .body) else .text (verdictText a) .body) ] ++
+             some' (!a.reason.isEmpty) (quiet (.text a.reason .footnote))),
+          .section "" "" (
+            if a.going then [ .progress "Answering" ]
+            else if a.sure then
+              [ Html.tone .negative (.text "The description does not fit what it would run. Allow it all the same?" .body),
+                Html.key "return" (.identified "ask-deny" (.button "Deny" .cancel (some .askDeny))),
+                .identified "ask-allow-anyway" (.button "Allow anyway" .destructive (some (.askAllow false))) ]
+            else
+              -- Deny is first, and nothing can be allowed before the model has answered: what it says changes how tall the
+              -- part above is, and a tap that was meant for Deny must not come down on Allow
+              [ Html.key "return" (.identified "ask-deny" (.button "Deny" .cancel (some .askDeny))),
+                .identified "ask-allow" (.button "Allow" .plain (if a.verdict.isEmpty then none else some (.askAllow false))),
+                .identified "ask-allow-ten" (.button s!"Allow {a.name} for 10 minutes" .plain (if a.verdict.isEmpty then none else some (.askAllow true))) ]) ] ]
+      (size := .large)
+
+/-- While an assistant is answered without asking, every screen says so, and can end it (CLI-24). -/
+def trustBanner (m : Model) : List H :=
+  match m.trusted with
+  | some (_, name, til) => [ .row [ sym "checkmark.shield" (.identified "trusted" (.text s!"{name} is answered without asking until {(civil m.zone til).clock}" .footnote)), .spacer,
+                                   .identified "end-trust" (.button "Stop" .plain (some .endTrust)) ] ]
+  | none => []
+
+/-- On whatever screen is shown: `before` its content, `after` it. -/
+def onScreen (before after : List H) : H → H
+  | .screen t b cs r lt d => .screen t b (before ++ cs ++ after) r lt d
+  | .identified i c => .identified i (onScreen before after c)
+  | .decorated d c => .decorated d (onScreen before after c)
+  | h => h
+
+def over (before after : List H) : H → H
+  | .split n cs => .split n ((List.range cs.length).zip cs |>.map fun (i, c) => if i == n then onScreen before after c else c)
+  | h => onScreen before after h
+
 /-! ## All of it -/
 
-def view (m : Model) : H :=
-  match m.phase with
-  | .starting => .screen "MailVault" none [ .progress "Opening" ]
-  | .locked => lockedView m
-  | .opened =>
+def pageView (m : Model) : H :=
     match m.page with
     | .settings => settingsView m
     | .devices => devicesView m
@@ -671,6 +730,13 @@ def view (m : Model) : H :=
           | some e, _ => e
           | none, some id => messageView m id
           | none, none => .screen "" none [ .empty "No message chosen" "envelope" "" [] ] (largeTitle := false) ]
+
+def view (m : Model) : H :=
+  match m.phase with
+  | .starting => .screen "MailVault" none [ .progress "Opening" ]
+  | .locked => lockedView m
+  -- an assistant's request is over whatever is on the screen (CLI-23)
+  | .opened => over (trustBanner m) [ askingSheet m ] (pageView m)
 
 def cmdApp : CmdApp Model Msg Cmd Host :=
   { init := {}, update := fun msg m => (stepAll msg m).1, view, cmds := fun msg m => (stepAll msg m).2, host := Msg.host }

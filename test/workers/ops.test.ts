@@ -206,6 +206,7 @@ describe("expiry", () => {
     expect((await marks(c)).state).toBe("expired");
     const { results } = await env.DB.prepare("SELECT name, error, failures FROM jobs ORDER BY name").all();
     expect(results).toEqual([
+      { name: "answers", error: null, failures: 0 },
       { name: "boxes", error: null, failures: 0 }, { name: "erase", error: "failed", failures: 1 }, { name: "expire", error: null, failures: 0 },
       { name: "forget", error: null, failures: 0 }, { name: "gmail", error: null, failures: 0 }, { name: "gmail-changes", error: null, failures: 0 },
       { name: "health", error: null, failures: 0 }, { name: "notify", error: null, failures: 0 }, { name: "pending", error: "failed", failures: 1 },
