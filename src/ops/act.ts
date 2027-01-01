@@ -208,6 +208,11 @@ const afterwards = (db: D1Database, op: string, assistant: boolean) => [
 /** What the owner reports, or takes back, is so in Gmail too (JUNK-04). An assistant's report is the vault's alone (CLI-05). */
 const reported = (db: D1Database, op: string, now: number) => [1, 0].map((spam) => queueJunk(db, `SELECT msg FROM op_items WHERE op = ?1 AND b_junk IS NOT a_junk AND a_junk IS ${spam ? "NOT NULL" : "NULL"}`, op, spam === 1, now));
 
+/** "Not junk" on mail that is in Junk because its list was left joins the list again: what it sends after is not
+    Junk (UNS-05). */
+const rejoined = (db: D1Database, op: string) =>
+  db.prepare("DELETE FROM left_lists WHERE mark IN (SELECT l.mark FROM op_items i JOIN list_of l ON l.msg = i.msg WHERE i.op = ?1 AND i.b_junk = 'left')").bind(op);
+
 async function digest(a: object): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(a)));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -266,7 +271,7 @@ export async function act(db: D1Database, actor: Actor, op: string, a: Act, now:
   const work = a.act === "undo" ? undo(db, op, a.of, now, usual) : a.act === "sweep" ? sweep(db, op, a, now) : apply(db, op, a, actor, now, usual);
   const first = db.prepare("INSERT INTO ops (id, who, act, request, at) VALUES (?1, ?2, ?3, ?4, ?5)").bind(op, actor.id, a.act, request, now);
   try {
-    await db.batch([first, ...work, ...afterwards(db, op, actor.assistant), ...(actor.assistant ? [] : reported(db, op, now)),
+    await db.batch([first, ...work, ...(a.act === "notjunk" ? [rejoined(db, op)] : []), ...afterwards(db, op, actor.assistant), ...(actor.assistant ? [] : reported(db, op, now)),
       // what went to Junk before its notice went out is not told of (JUNK-07)
       db.prepare("DELETE FROM notices WHERE msg IN (SELECT msg FROM op_items WHERE op = ?1 AND a_junk IS NOT NULL)").bind(op)]);
   } catch (e) {
