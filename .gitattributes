@@ -7,6 +7,7 @@
 /app/App/Access.lean filter=own
 /app/App/Perform.lean filter=own
 /lean/Mvault/Import.lean filter=own
+/lean/native/mvault-Info.plist filter=own
 /scripts/guard-config.mjs filter=own
 /scripts/mac-check filter=own
 /scripts/apple-key.mjs filter=own
