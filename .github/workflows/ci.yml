@@ -98,17 +98,22 @@ jobs:
           fi
 
   # The app: its core's tests, its Mac build tried with nobody there, and the journeys on throwaway simulators.
+  # Each keeps what the run before it built on its runner (clean: false), Lean's and Xcode's, which is three to five of a
+  # job's minutes when built anew; what a run leaves as its results is taken away first. A job that is not done in
+  # fifteen minutes has stopped somewhere and fails.
   # The app's long checks are a job each, so that they run at the same time on the laptop's four runners, each in a
   # checkout and a build folder of its own: the app's own tests and half of the iPhone's journeys, the other half, the
   # iPad's journeys, the Mac.
   app:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          clean: false
+      - run: rm -rf app/ios/build/journeys app/ios/build/journeys-pad app/ios/build/features
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -134,11 +139,13 @@ jobs:
   app-2:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          clean: false
+      - run: rm -rf app/ios/build/journeys app/ios/build/journeys-pad app/ios/build/features
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -157,11 +164,13 @@ jobs:
   app-pad:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          clean: false
+      - run: rm -rf app/ios/build/journeys app/ios/build/journeys-pad app/ios/build/features
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -180,11 +189,13 @@ jobs:
   app-mac:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          clean: false
+      - run: rm -rf app/ios/build/journeys app/ios/build/journeys-pad app/ios/build/features
       - uses: actions/setup-node@v4
         with:
           node-version: 22
