@@ -35,7 +35,9 @@ async function signature(a: Apple, now: number): Promise<string> {
 
 /** All that Apple is told. `content-available` wakes the app, so that the mail is there when it is opened (NTF-04). */
 export const PROBLEM = { aps: { alert: "MailVault needs you", sound: "default" }, problem: true };
-export const payload = (msg: string) => msg === "problem" ? PROBLEM : ({ aps: { alert: "New mail", sound: "default", "content-available": 1 }, id: msg });
+/** An assistant is asking to read (CLI-23). Not which, nor what: the app fetches that, and shows it once unlocked. */
+export const ASKING = { aps: { alert: "An assistant is asking", sound: "default", "content-available": 1 }, ask: true };
+export const payload = (msg: string) => msg === "problem" ? PROBLEM : msg === "ask" ? ASKING : ({ aps: { alert: "New mail", sound: "default", "content-available": 1 }, id: msg });
 
 type Came = "sent" | "dead" | "later" | "refused";
 

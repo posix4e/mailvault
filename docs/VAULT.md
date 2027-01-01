@@ -97,6 +97,42 @@ The command is 95 MB of the app: Lean's libraries are linked into it whole. The 
 
 `scripts/mvault-check` runs every command against the real Worker on a vault that is thrown away, at a real terminal where something is shown once, and then searches all that was stored for the passphrase, the kit and the mail's words.
 
+## Asking
+
+`src/ask/asks.ts`, migration 0017, `lean/Vault/Ask.lean` (CLI-19 to CLI-26). An assistant made with `ask` (`mvault assistant NAME --ask`, never with `read`) is locked no key, so every list, search and message refuses it as the vault refuses any assistant without `read`. What it reads, a device of the owner's reads for it:
+
+1. **It asks.** `mvault --as NAME ask`, or the MCP tool `ask_mail`, builds `{why, queries}`: up to 20 of `list`, `search`, `open`, `attachment` and `drafts`. It is sealed to the newest epoch's public key (`GET /api/asks/key`), bound to the request's id and the epoch, and posted (`POST /api/asks`). In the clear the vault is told how many queries there are and whether a description came, and keeps who asked and when.
+2. **A batch says what and why.** `mvault` refuses one that does not before it is sent, the vault refuses one that says it has more than one query and no description (`undescribed`), and a device denies, and never shows, one whose opened content says other than the vault was told (`Request.agrees`).
+3. **A device in use shows it.** The app asks `GET /api/asks?front=1` every five seconds while it is unlocked and in front, and that asking is what tells the vault so (`fronts`; a device counts for 15 seconds, and `?front=0` takes it out at once). A new request with no device in use queues the notice "An assistant is asking" for every device that has notices on. So does one that no device has fetched ten seconds on, and one that still waits after thirty whoever fetched it (`TELL_ALL`): a Mac left awake with MailVault in front and nobody at it is in use as far as the vault can tell, and would otherwise let every request run out in silence. Each request is told once (`pushed`). The waiting assistant's own `GET /api/asks/{id}` is the clock, so nothing runs for it.
+4. **The owner decides.** The sheet shows the assistant's name, its description and each query in words (`Query.inWords`), and what a model made of the two (below). A query that names a message shows only the start of its id in those words, so the device opens that message and shows its sender and subject beside the query (`Ask.abouts`), or "This device cannot find or open that message."; `mvault asks`, `allow` and `did` give the same under `untrusted.about`. They are mail's words, for the owner alone: the model is given the words without them. Allow needs Face ID, Touch ID or the passcode. `POST /api/asks/decide` claims it for one device or denies it, and the first to say so counts (`already` for the others).
+5. **That device answers.** It runs the queries with the code `mvault list`, `search` and `show` use (`Ask.answerOf`), seals the answer to the assistant's own public key, bound to the request's id and the assistant's, and uploads it (`POST /api/answers?id=`, R2 `a/<id>`, 8 MiB at most). The assistant fetches it (`GET /api/answers/{id}`) and opens it with its private key. Mail's words are under `untrusted`, as everywhere.
+
+**An allowed batch has 75 seconds** (`Ask.RUN`, CLI-28), from when the device begins: the vault takes no answer two minutes after the decision, so one deadline well inside that covers the whole batch. A search still running then stops and answers with what it found and `incomplete: true`; a query not yet begun is answered `timed-out`, with the advice to ask for it again by itself. `mvault allow ID --within SECONDS` gives it less, which is how `scripts/mvault-check` shows it.
+
+**Asking is rationed** (`make`, CLI-27), since each request costs the owner a look. An assistant may ask 200 times in a day (`too-many-today`). When its three newest denials fall within ten minutes, it is refused with `wait` until ten minutes after the last. One that a device denied because it did not open counts as a denial. `mvault` and the MCP tools say both in words that tell the assistant to stop and say so.
+
+**It fails closed.** Two minutes after it was asked a request that nobody allowed is `expired`, and so is one allowed and not answered two minutes after that; the times are worked out when asked, and nothing is stored to make them so. An answer is erased ten minutes after it was made, by the tick. `mvault ask` waits five minutes at most; the MCP tool answers `waiting` with the request's id after 45 seconds, and `ask_result` collects it.
+
+**"Allow for 10 minutes"** is kept in the approving app's memory alone (`Model.trusted`): that assistant's requests are answered without the sheet until then, every screen says so with a Stop, and locking or closing the app ends it. Each is still a request at the vault, listed like any other.
+
+**The model's check** (`app/App/Judge.lean`, op `ask.check` in `app/ios/JunkJudge.swift`) is shown the description and the queries in words, and no mail: Private Cloud Compute on an iPhone or iPad whose build may ask it, the model on the device otherwise, twenty seconds at most. It answers `fits`, `differs` or `unsure`; no model, an error or an answer of another shape is "Could not be checked", never "fits". The assistant wrote both parts and may write them to talk a model round, so the verdict allows and denies nothing: `differs` only makes Allow ask once more. It is kept with the request (`verdict`).
+
+**What the vault could do.** It gives the assistant the epoch's public key and the device the assistant's, as it gives every holder's, so a vault that lied about either could read a request or an answer. That is the limit "Who could see what" already states for whoever runs the Worker; nothing here adds a way to read stored mail.
+
+**The owner at a Mac** has `mvault asks`, `allow ID` and `deny ID`, with the passphrase as ever. `scripts/mvault-check` proves the whole path with them, with no simulator, and searches what was stored for the request's words.
+
+| Route | Who | |
+| --- | --- | --- |
+| `GET /api/asks/key` | `ask` | the newest epoch and its public key |
+| `POST /api/asks` | `ask` | `id, epoch, sealed, queries, described` → `id, until`; `undescribed`, `too-many` (5 waiting), `wait`, `too-many-today` |
+| `GET /api/asks/{id}` | `ask`, its own | `state` (`pending`, `claimed`, `answered`, `denied`, `expired`), `until` |
+| `GET /api/answers/{id}` | `ask`, its own | the sealed answer |
+| `GET /api/asks` | a device | what waits: `id, who, name, public, at, until, epoch, sealed, queries, described` |
+| `POST /api/asks/decide` | a device | `id, allow, verdict` |
+| `POST /api/answers?id=` | the device that allowed it | the sealed answer |
+
+`GET /api/did?who=` also gives `asked`: each request with when, how many queries, what became of it, by which device and the verdict, and its sealed words for the device to open.
+
 ## The ways in
 
 One table, `ROUTES` in `src/api.ts`, with who may use each. Access is checked first, then the caller's own credential. One test tries every route with every kind of credential and holds the whole answer to a list, so a new route cannot be added without saying who it is for (CLI-02).
@@ -345,6 +381,7 @@ Two entries are about all the vault ever stores (SEAL-01, SEAL-02). Their test r
 
 ## Not done yet
 
+- **Asking.** A search that is stopped by the 75 seconds has not been seen: the check gives a batch no time at all, and the stopping itself is the search's own, as at the MCP tool's 45 seconds. No real notice "An assistant is asking" has been sent through Apple, and no model has answered `ask.check` on a device: a simulator shows "Could not be checked" or whatever the Mac's own model says. The statements on `asks` are not in the test that no query reads a whole table; they go by `asks_open`, `asks_who`, `asks_kept` and `asks_old`.
 - **Six entries of phase 2 have a half that only a later phase can show**, and stay unproven until then: SEAL-03 (the import), SEAL-07 (notifications), KEY-10 (the app erases itself), LIFE-03 (the app says a keep came too late), RTE-04 (mail the vault sent), CLI-01 (withdrawn from Settings). The vault's half of each is tested.
 - Setup looks up where mail to the sign-in's domain goes, and refuses if that is Cloudflare's Email Routing (KEY-03). It cannot see a code that another provider forwards to the vault.
 - A message of the full 25 MiB has not been put through a deployed Worker, whose memory is 128 MB.

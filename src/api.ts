@@ -22,6 +22,8 @@ import { setSplit, splits } from "./sort/splits";
 import { returnRuled, ruledBy, rules, RULED_PAGE, RULES_PAGE, setRule } from "./sort/rules";
 import { health as healthOf } from "./health";
 import { tell } from "./notify/devices";
+import { send as notify } from "./notify/apple";
+import { answer, aside, asked, decide, fetchAnswer, make, stateOf, waiting } from "./ask/asks";
 import { counts, page } from "./sync/lists";
 import { newest, PAGE, since, these } from "./sync/log";
 import { cards, index, pieceKey, tidy } from "./search/pieces";
@@ -70,7 +72,7 @@ const STATUS: Record<string, number> = {
   // Gmail's: Google refused the code or the grant, or did not answer; the account signed in is not the one asked for.
   refused: 422, scope: 422, later: 503, "wrong-account": 409, reconnect: 409, gone: 404, "not-configured": 409,
   // Writing: src/send.
-  changed: 409, already: 409, "too-large": 413, "cannot-send-as": 403, "file-missing": 409, shared: 409, own: 409, "not-mine": 409, "too-many": 409, unavailable: 503,
+  undescribed: 400, changed: 409, already: 409, "too-large": 413, "cannot-send-as": 403, "file-missing": 409, shared: 409, own: 409, "not-mine": 409, "too-many": 409, "too-many-today": 429, unavailable: 503,
 };
 const said = (r: object & ({ ok: true } | { ok: false; error: string })): Response => json(r, r.ok ? 200 : (STATUS[r.error] ?? 400));
 
@@ -116,13 +118,52 @@ export const ROUTES: Route[] = [
     who: "owner",
     run: async (a) => {
       const who = a.url.searchParams.get("who") ?? "";
-      return /^[0-9a-f]{32}$/.test(who) ? json({ ok: true, did: await did(a.db, who) }) : json({ ok: false, error: "bad-request" }, 400);
+      // with what it asked to read, and what became of each request (CLI-26)
+      return /^[0-9a-f]{32}$/.test(who) ? json({ ok: true, did: await did(a.db, who), asked: await asked(a.db, who, a.now) }) : json({ ok: false, error: "bad-request" }, 400);
     },
   },
   { method: "GET", path: "/api/keys", who: "read", run: async (a) => json({ ok: true, keys: await keysOf(a.db, a.caller.id) }) },
   { method: "GET", path: "/api/holders", who: "owner", run: async (a) => json({ ok: true, ...(await listHolders(a.db)) }) },
   { method: "POST", path: "/api/assistants", who: "owner", run: async (a) => said(await addAssistant(a.db, a.caller.id, a.body, a.now)) },
   { method: "POST", path: "/api/revoke", who: "owner", run: async (a) => said(await revoke(a.db, a.body, a.now)) },
+
+  // An assistant that asks (docs/VAULT.md, "Asking"): it holds no key, and reads only what a device answered it
+  // (CLI-19). What it seals its request to is public.
+  { method: "GET", path: "/api/asks/key", who: "ask", run: async (a) => json({ ok: true, ...(await epochNow(a.db)) }) },
+  {
+    method: "POST",
+    path: "/api/asks",
+    who: "ask",
+    run: async (a) => {
+      const made = await make(a.db, a.caller, a.body, a.now);
+      if (made.ok && made.told) a.after(() => notify(a.env, a.now));
+      return made.ok ? json({ ok: true, id: made.id, until: made.until }) : said(made);
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/asks/{id}",
+    who: "ask",
+    run: async (a) => {
+      const s = await stateOf(a.db, a.caller, a.id, a.now);
+      if (s.ok && s.told) a.after(() => notify(a.env, a.now));
+      return s.ok ? json({ ok: true, state: s.state, until: s.until }) : said(s);
+    },
+  },
+  { method: "GET", path: "/api/answers/{id}", who: "ask", run: async (a) => (await fetchAnswer(a.env, a.caller, a.id, a.now)) ?? json({ ok: false, error: "gone" }, 404) },
+  // The owner's devices: what waits (?front=1: this one is in use, CLI-23), allowing or denying, and the answer.
+  {
+    method: "GET",
+    path: "/api/asks",
+    who: "owner",
+    run: async (a) => {
+      const front = a.url.searchParams.get("front");
+      if (front === "0") await aside(a.db, a.caller.id);
+      return json({ ok: true, now: a.now, asks: await waiting(a.db, a.caller.id, front === "1", a.now) });
+    },
+  },
+  { method: "POST", path: "/api/asks/decide", who: "owner", run: async (a) => said(await decide(a.db, a.caller.id, a.body, a.now)) },
+  { method: "POST", path: "/api/answers", who: "owner", raw: true, run: async (a) => said(await answer(a.env, a.caller.id, a.url.searchParams.get("id"), a.request.body, Number(a.request.headers.get("content-length") ?? 0), a.now)) },
 
   // The move from v1. Its own credential can do this and nothing else.
   { method: "GET", path: "/api/import", who: "import", run: async (a) => json({ ok: true, ...(await epochNow(a.db)), ...(await movedSoFar(a.db, a.url.searchParams.get("after") ?? "")) }) },

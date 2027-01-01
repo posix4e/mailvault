@@ -1,6 +1,7 @@
 import App.View
 import App.Letter
 import App.Access
+import App.Judge
 import Desk
 import BulkTest
 import QuickTest
@@ -600,6 +601,60 @@ def openingTests : StateT S IO Unit := do
      (gc.any fun c => match c with | .setPref _ j => (j.getObjValAs? Bool "gmailArrive").toOption == some true | _ => false) &&
      !says { mailed with prefs := { mailed.prefs with gmailArrive := true } } ["Archive in Gmail when done"])
   check "a tapped notice of a problem opens it [NTF-05]" ((play m [.host .problem]).1.page == .settings)
+  -- what an assistant asks (CLI-19 to CLI-26)
+  let q : Asking := { id := hexId 900, who := "h", name := "Dot", why := "Find the invoice Acme sent in March", queries := ["Search: from:acme invoice, up to 5, with their text"] }
+  let (am, acs) := step (.host (.asks m.gen (T0 + 1) [q])) m
+  let judged := acs.any fun c => match c with | .judge a => a.id == q.id | _ => false
+  check "CLI-22: a request shows who asks, what it says it is doing, each query in words, and that a model is being asked; and no answer is given yet"
+    (am.request == some q && judged && says am ["Dot is asking", "Find the invoice Acme sent in March", "Search: from:acme invoice, up to 5, with their text", "Asking a model whether the description fits"] &&
+     !acs.any fun c => match c with | .allow .. => true | _ => false)
+  let verdict (v : String) := (step (.host (.verdict q.id v "")) am).1
+  check "CLI-22: what the model found is said in words, and a request it could not check is never said to fit"
+    (says (verdict "fits") ["A model finds that the description fits what it would run."] && says (verdict "differs") ["A model finds that the description does not fit what it would run."] &&
+     says (verdict "unsure") ["A model could not tell whether the description fits what it would run."] && says (verdict "none") ["Could not be checked: no model answered on this device."] &&
+     !says (verdict "none") ["A model finds that the description fits what it would run."] && !says am ["A model finds that the description fits what it would run."])
+  check "CLI-22: a locked device shows no request and allows none"
+    ((step (.host (.asks m.gen T0 [q])) { m with phase := .locked }).1.request.isNone && (step (.host (.asks (m.gen + 1) T0 [q])) m).1.request.isNone)
+  let allowing (cs : List Cmd) := cs.filterMap fun c => match c with | .allow _ a person ten => some (a.id, person, ten) | _ => none
+  let named : Asking := { q with id := hexId 902, queries := ["Read one message (3fa9c1d2…)", "Attachment 1 of one message (77aa01bc…)", "The drafts, with their text"], abouts := ["From Maya <maya@press.example>: Proof pages", "This device cannot find or open that message.", ""] }
+  let (nm0, ncs0) := step (.host (.asks m.gen (T0 + 1) [named])) m
+  check "CLI-22: a query that names a message shows its sender and subject, or that this device cannot find it; the model is asked with the queries' words alone"
+    (says nm0 ["Read one message (3fa9c1d2…)", "From Maya <maya@press.example>: Proof pages", "This device cannot find or open that message."] &&
+     ncs0.any fun c => match c with | .judge a => (MV.Judge.checkRequest a.why a.queries).compress.contains "3fa9c1d2" && !(MV.Judge.checkRequest a.why a.queries).compress.contains "Maya" && !(MV.Judge.checkRequest a.why a.queries).compress.contains "Proof pages" | _ => false)
+  check "CLI-24: nothing is allowed before the model has answered; it can be denied at once"
+    ((step (.askAllow false) am).2.isEmpty && (step (.askAllow true) am).2.isEmpty && (step .askDeny am).1.request.isNone)
+  let (gm, gcs) := step (.askAllow false) (verdict "fits")
+  check "CLI-24: Allow asks for the person, and the request stays on the screen while it is answered"
+    (allowing gcs == [(q.id, true, false)] && (gm.request.map (·.going)) == some true && says gm ["Answering"] && (step (.askAllow false) gm).2.isEmpty && (step .askDeny gm).2.isEmpty)
+  let (dm1, dcs1) := step (.askAllow false) (verdict "differs")
+  let (_, dcs2) := step (.askAllow false) dm1
+  check "CLI-24: a description the model says does not fit makes Allow ask once more"
+    (allowing dcs1 == [] && says dm1 ["The description does not fit what it would run. Allow it all the same?", "Allow anyway"] && allowing dcs2 == [(q.id, true, false)])
+  let (nm, ncs) := step .askDeny (verdict "differs")
+  check "CLI-24: Deny tells the vault with what the model found, and nothing is run"
+    (nm.request.isNone && allowing ncs == [] && ncs.any fun c => match c with | .deny _ id v => id == q.id && v == "differs" | _ => false)
+  let (tm0, tcs0) := step (.askAllow true) (verdict "fits")
+  let tm := (step (.host (.allowed m.gen q.id true "")) tm0).1
+  let q2 := { q with id := hexId 901 }
+  let (tm2, tcs2) := step (.host (.asks m.gen (T0 + 60000) [q2])) tm
+  let other := (step (.host (.asks m.gen (T0 + 60000) [{ q2 with who := "else", name := "Duet" }])) tm).1
+  let late := step (.host (.asks m.gen (T0 + 660000) [q2])) tm
+  check "CLI-24: allowed for ten minutes, that assistant's next request is answered without asking, and every screen says so; another assistant's is asked, and so is one after the ten minutes"
+    (allowing tcs0 == [(q.id, true, true)] && tm.request.isNone && says tm ["Dot is answered without asking until"] && allowing tcs2 == [(q2.id, false, false)] && (tm2.request.map (·.going)) == some true &&
+     (other.request.map (·.going)) == some false && allowing late.2 == [] && late.1.trusted.isNone)
+  check "CLI-24: allowing for ten minutes ends when the device locks, or when Stop is chosen; and not being allowed leaves none"
+    ((step .lock tm).1.trusted.isNone && (step .endTrust tm).1.trusted.isNone && (step (.host (.allowed m.gen q.id true "Not allowed: nothing was answered.")) tm0).1.trusted.isNone)
+  let gonem := (step (.host (.asks m.gen (T0 + 2) [])) am).1
+  check "CLI-25: a request that was answered elsewhere, or waited too long, leaves the screen and says so"
+    (gonem.request.isNone && gonem.error == "What Dot asked was answered on another device, or waited too long." && (step (.host (.asks m.gen (T0 + 2) [])) gm).1.request.isSome)
+  check "CLI-23: a device in front asks the vault which requests wait every five seconds, and says when it steps aside; the menu bar says an assistant is asking"
+    ((step (.host .pulse) m).2.any (fun c => match c with | .asks _ => true | _ => false) && (step (.host .pulse) { m with phase := .locked }).2.isEmpty &&
+     (step (.host (.front 0)) m).2.any (fun c => match c with | .presence true => true | _ => false) && (step (.host .aside) m).2.any (fun c => match c with | .presence false => true | _ => false) &&
+     (step (.host .back) m).2.any (fun c => match c with | .presence false => true | _ => false) && (step (.host .askTapped) m).2.any (fun c => match c with | .asks _ => true | _ => false) &&
+     needsOwner am == some "An assistant is asking" && barStatus am == "An assistant is asking")
+  let asked := (play { m with page := .devices, devices := [{ id := "c", kind := "assistant", name := "Dot", seen := none, abilities := ["ask"] }] } [.did "c" "Dot", .host (.did [{ at' := T0 - HOUR, act := "asked-denied", n := 2, ids := [], why := "Tidy the newsletters", queries := ["The newest 20 in the Inbox"] }])]).1
+  check "CLI-26: what an assistant asked is listed with what became of it, what it said and each query in words"
+    (says asked ["Asked, and was denied: 2 queries", "Tidy the newsletters", "The newest 20 in the Inbox"])
   let dm := (play { m with page := .devices, devices := [{ id := "c", kind := "assistant", name := "Claude", seen := none, abilities := ["read"] }] } [.did "c" "Claude", .host (.did [{ at' := T0 - HOUR, act := "done", n := 3, ids := [] }, { at' := T0 - 2 * HOUR, act := "toread", n := 1, ids := [one] }])]).1
   let macs : List Peer := [{ id := "m", kind := "device", name := "Mac", seen := none, abilities := [] }, { id := "c", kind := "assistant", name := "Claude", seen := none, abilities := ["read"], on := some "m" }, { id := "d", kind := "assistant", name := "Other", seen := none, abilities := ["act"] }]
   let gone := says (play { m with page := .devices, devices := macs } [.revokeAsk "m" "Mac"]).1

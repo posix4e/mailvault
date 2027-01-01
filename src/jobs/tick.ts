@@ -1,5 +1,6 @@
 // What the vault does by itself. Each job does a bounded piece and stops, works from an index and never from the whole
 // table, and one that fails does not stop the others. Nobody waits for any of this (HLT-06).
+import { forgetAnswers, forgetAsks } from "../ask/asks";
 import { drain } from "../gmail/drain";
 import { mirror } from "../gmail/mirror";
 import { send } from "../notify/apple";
@@ -77,6 +78,8 @@ const erase: Job = async ({ DB, MAIL }, now) => {
 /** Forgets operations so old that no device can still ask for them again. */
 const forget: Job = async ({ DB }, now) => {
   const old = JSON.stringify(await rows(DB, "SELECT id FROM ops WHERE at < ?1 ORDER BY at LIMIT 100", now - OPS_KEPT));
+  // and what assistants asked to read that long ago (CLI-26)
+  await forgetAsks(DB, now - OPS_KEPT).run();
   if (old === "[]") return 0;
   await DB.batch([
     DB.prepare("DELETE FROM op_items WHERE op IN (SELECT value FROM json_each(?1))").bind(old),
@@ -99,6 +102,7 @@ const JOBS: [string, Job][] = [
   ["gmail-changes", (env, now) => mirror(env, now)],
   ["expire", expire],
   ["erase", erase],
+  ["answers", (env, now) => forgetAnswers(env, now)],
   ["forget", forget],
 ];
 

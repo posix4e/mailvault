@@ -259,7 +259,7 @@ describe("who may do what", () => {
   it("every route with every credential: each refuses whoever its row does not name [CLI-02]", async () => {
     v = await setUpVault();
     const { id } = await arrive({});
-    const who = { read: await helper(["read"]), draft: await helper(["draft"]), act: await helper(["act"]), all: await helper(["read", "draft", "act"]), move: await helper(["import"]) };
+    const who = { read: await helper(["read"]), draft: await helper(["draft"]), act: await helper(["act"]), all: await helper(["read", "draft", "act"]), move: await helper(["import"]), asks: await helper(["ask"]) };
     const may: Record<string, (string | null)[]> = {};
     for (const r of ROUTES) {
       const path = r.path.replace("{id}", id) + (r.path === "/api/log" ? "?after=0" : "");
@@ -281,7 +281,9 @@ describe("who may do what", () => {
     expect(may).toEqual({
       "GET /api/vault": ["phone"], "POST /api/setup": ["phone"], "GET /api/recipe": ["phone"], "POST /api/unlock": ["phone"],
       "POST /api/devices": ["phone"], "POST /api/replace": ["phone"], "POST /api/holders": ["phone"],
-      "GET /api/me": ["phone", "read", "draft", "act", "all", "move"],
+      "GET /api/me": ["phone", "read", "draft", "act", "all", "move", "asks"],
+      "GET /api/asks/key": ["phone", "asks"], "POST /api/asks": ["asks"], "GET /api/asks/{id}": ["phone", "asks"], "GET /api/answers/{id}": ["phone", "asks"],
+      "GET /api/asks": ["phone"], "POST /api/asks/decide": ["phone"], "POST /api/answers": ["phone"],
       "GET /api/keys": ["phone", "read", "all"], "GET /api/mail": ["phone", "read", "all"], "GET /api/log": ["phone", "read", "all"], "GET /api/mail/{id}": ["phone", "read", "all"],
       "GET /api/counts": ["phone", "read", "all"], "GET /api/list": ["phone", "read", "all"], "GET /api/sweep": ["phone", "act", "all"],
       "GET /api/prefs": ["phone"], "POST /api/prefs": ["phone"], "GET /api/holders": ["phone"], "POST /api/assistants": ["phone"], "POST /api/revoke": ["phone"], "POST /api/notify": ["phone"],

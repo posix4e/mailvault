@@ -11,7 +11,7 @@ open Lean Vault CryptoKit
 
 def ACTS : List String := ["done", "undone", "snooze", "unsnooze", "toread", "untoread", "keep", "unkeep", "undo", "junk", "phishing", "notjunk"]
 
-def ownersOnly : List String := ["sign-in", "expiry", "setup", "passphrase", "kit", "devices", "revoke", "assistant", "import", "gmail", "sending", "did", "tidy", "rules", "rule", "ruled"]
+def ownersOnly : List String := ["sign-in", "expiry", "setup", "passphrase", "kit", "devices", "revoke", "assistant", "import", "gmail", "sending", "did", "tidy", "rules", "rule", "ruled", "asks", "allow", "deny"]
 
 def run (o : Options) : Ask Json := do
   let (command, rest) := (o.words.headD "", o.words.drop 1)
@@ -56,6 +56,10 @@ def run (o : Options) : Ask Json := do
   | "boxes", [] => s.json "GET" "/api/boxes" (← session s o).credential
   | "box", [address] => s.json "POST" "/api/boxes" (← session s o).credential (Json.mkObj [("address", Json.str address), ("on", Json.bool (!o.flags.contains "--off"))])
   | "health", [] => s.json "GET" "/api/health" (← session s o).credential
+  | "ask", [] => askFor s o
+  | "asks", [] => asks s o
+  | "allow", [id] => decide s o id true
+  | "deny", [id] => decide s o id false
   | "list", [] => list s o
   | "search", what => find s o what
   | "show", [id] => «show» s o id

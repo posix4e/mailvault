@@ -5,7 +5,8 @@ import { fromBase64, toBase64 } from "../store/ingest";
 
 export type Kind = "device" | "assistant" | "passphrase" | "kit";
 /** `import`: adding what v1 had, sealed already, and nothing else. Never together with another. */
-export type Ability = "read" | "draft" | "act" | "import";
+/** `ask`: instead of `read`. It has no key, and reads only what a device answered it (CLI-19). */
+export type Ability = "read" | "draft" | "act" | "import" | "ask";
 
 export interface NewHolder {
   id: string;
@@ -260,9 +261,11 @@ export async function addDevice(db: D1Database, body: unknown, now: number): Pro
 export async function addAssistant(db: D1Database, by: string, body: unknown, now: number): Promise<Done | Refused> {
   const b = (body ?? {}) as Record<string, unknown>;
   const alone = Array.isArray(b.abilities) && b.abilities.length === 1 && b.abilities[0] === "import";
-  const all: Ability[] = alone ? ["import"] : ["read", "draft", "act"];
+  const all: Ability[] = alone ? ["import"] : ["read", "ask", "draft", "act"];
   const asked = Array.isArray(b.abilities) ? (b.abilities as unknown[]) : [];
   if (asked.length === 0 || !asked.every((a) => all.includes(a as Ability))) return { ok: false, error: "bad-request" };
+  // One that asks each time has no key, so it cannot also read by itself (CLI-19).
+  if (asked.includes("ask") && asked.includes("read")) return { ok: false, error: "bad-request" };
   // The Mac it is set up on, when that is one of the vault's devices: it goes when the Mac goes (KEY-18).
   if (b.on !== undefined && !(isId(b.on) && (await db.prepare("SELECT 1 FROM holders WHERE id = ?1 AND kind = 'device' AND revoked_at IS NULL").bind(b.on).first()))) return { ok: false, error: "unknown" };
   const helper = await ready("assistant", b.assistant, { abilities: all.filter((a) => asked.includes(a)), madeBy: (b.on as string | undefined) ?? by });

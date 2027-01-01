@@ -26,7 +26,7 @@ def manifest (id : String) (signed : Bool := false) (shown : String := "MailVaul
   swiftSources := ["../../libs/cryptokit/native/CryptoKitBridge.swift", "JunkJudge.swift"]
   uses := ["app.invoke", "http.*", "keychain.*", "auth.*", "webauth", "document.*", "paths", "build", "exclude-from-backup", "timezone", "device", "conditions", "open", "clipboard.set", "pick.*", "calendar.*", "mac.*", "push.*"]
   push := true
-  usage := [("NSFaceIDUsageDescription", "Removing a device asks for you first.")]
+  usage := [("NSFaceIDUsageDescription", "Removing a device, and allowing what an assistant asks, ask for you first.")]
   -- the browser's way back from the owner's sign-in: app.example.com names this app; and a phone's judge of junk asks
   -- Private Cloud Compute (granted to the team, for this id alone)
   entitlements := if id == "com.example.mailvault" then [("com.apple.developer.associated-domains", Json.arr #["webcredentials:app.example.com"]),

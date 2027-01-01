@@ -107,7 +107,7 @@ def ruled (s : Server) (o : Options) (said : String) : Ask Json := do
     let j ← s.json "GET" (s!"/api/ruled/{r.mark}?limit={min 200 (n - items.size)}" ++ (after.map (s!"&after={·}")).getD "") me.credential
     for i in (← field (α := Array Json) j "items") do
       let id ← field (α := String) i "id"
-      let one := itemJson { id, json := i, envelope := openEnvelope me.ring id (← field i "epoch") (← bytesField i "envelope") }
+      let one := Ask.itemJson { id, json := i, envelope := openEnvelope me.ring id (← field i "epoch") (← bytesField i "envelope") }
       items := items.push (one.setObjVal! "state" ((i.getObjVal? "state").toOption.getD .null))
     match (j.getObjValAs? String "next").toOption with
     | some x =>
