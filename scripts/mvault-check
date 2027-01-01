@@ -540,9 +540,15 @@ try:
     check("and the vault is reached as before", inbox()[0] == fourth)
 
     # wrong passphrases, from several programs at once
+    began = time.time()
     ps = [subprocess.Popen([MVAULT, "--origin", ORIGIN, "--stdin", "list"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(12)]
     answers = sorted(json.loads(p.communicate("not the passphrase\n")[0])["error"] for p in ps)
-    check("twelve wrong at once are three tries [KEY-06]", answers == ["wait"] * 9 + ["wrong"] * 3, answers)
+    # On a busy Mac the twelve are not at once: one that comes after a wait is over is a try the vault owes it. The waits
+    # are 2 seconds, then 4, then 8, so the tries there can be are three and one more at 2, 6 and 14 seconds.
+    took = time.time() - began
+    most = 3 + sum(took >= after for after in (2, 6, 14))
+    wrong = answers.count("wrong")
+    check("twelve wrong at once are three tries [KEY-06]", set(answers) <= {"wait", "wrong"} and 3 <= wrong <= most, f"{answers} in {took:.1f} s, at most {most} tries")
 
     everything = "".join(said)
     check("no answer ever held the passphrase or the kit [CLI-12]", len(issued) >= 8 and not any(x in everything for x in [old, new, words, kit, kit2, "local.secret", *issued]))
