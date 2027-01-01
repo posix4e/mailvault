@@ -65,6 +65,19 @@ describe("lists", () => {
     expect([await junk(soon.id), await junk(late.id)]).toEqual([null, "left"]);
   });
 
+  it("Not junk on a left list's mail joins the list again, and on other junk leaves it left [UNS-05]", async () => {
+    await ask("POST", "/api/leave", { sender: "news@shop.example", how: "page" });
+    const left = (await env.DB.prepare("SELECT at FROM left_lists").first<{ at: number }>())!.at;
+    const early = await news("early", left + 1000), late = await news("late", left + GRACE + 1000);
+    // reported by hand, it is not in Junk for the list
+    await ask("POST", "/api/ops", { op: "operation-junk-0001", do: { act: "junk", ids: [early.id], as: "spam" } });
+    await ask("POST", "/api/ops", { op: "operation-keep-0001", do: { act: "notjunk", ids: [early.id] } });
+    expect((await all())[0]!.left).toBe(left);
+    expect((await ask("POST", "/api/ops", { op: "operation-keep-0002", do: { act: "notjunk", ids: [late.id] } })).ok).toBe(true);
+    expect([await junk(late.id), (await all())[0]!.left]).toEqual([null, null]);
+    expect(await junk((await news("after", left + GRACE + 2000)).id)).toBeNull();
+  });
+
   it("a left list's later mail goes where the owner chose: Junk by default, or Done, or Expiring for 30 days, never told of [UNS-05]", async () => {
     await env.DB.prepare("INSERT INTO notified (holder, token, gateway, at) VALUES (?1, 't', 'production', 1)").bind(v.phone.id).run();
     const marks = async (id: string) => env.DB.prepare("SELECT junk, done_at, expires_at FROM messages WHERE id = ?1").bind(id).first<{ junk: string | null; done_at: number | null; expires_at: number }>();
