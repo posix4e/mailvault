@@ -909,11 +909,11 @@ The tables below are stages 1 to 5, and all their new entries are `p9`. Stages 6
 | BULK-05 | Expire asks first, naming the number and the 7 days. Recently expired can restore all | app-tests [BULK-05] |
 | BULK-06 | A confirmed action finishes if the app is closed. Single actions are not held up behind it | app-tests [BULK-06] |
 | BULK-07 | Unsubscribe and mark done or expire leaves by the list header, then marks, even if the request is refused. Phishing and off mail are never written to | app-tests; Lean `bulk_never_offers_phishing` |
-| BULK-08 | Any search can act on all its results, up to 25,000 | Journey in `app/Journeys/Finding.lean` [BULK-08] |
+| BULK-08 | Any search can act on all its results, up to 25,000 | `app-tests/BulkTest.lean` and `lean/BulkTest.lean` [BULK-08] |
 | BULK-09 | The Inbox can be grouped by sender with counts, each with Everything from… | Journey [BULK-09] |
 | BULK-10 | A large action grows no device: the held count stays near KEEP+ROOM after 20,000 expired | app-tests [BULK-10] |
 | BULK-11 | Expiring by bulk also archives in Gmail when Archive in Gmail is on | `gmail-mirror.test.ts` [BULK-11] |
-| BULK-12 (added after stage 2) | By sender can also group all mail: the newest 25,000 not in Junk, expired or Sent, each sender with how many it sent and how many are in the Inbox, the most first | Lean `bySender`, `scanSenders` [BULK-12]; worker `/api/rows` with `marks` [BULK-12]; app-tests [BULK-12]; journey in `app/Journeys/Finding.lean` [BULK-12] |
+| BULK-12 (added after stage 2) | By sender can also group all mail: the newest 25,000 not in Junk, expired or Sent, each sender with how many it sent and how many are in the Inbox, the most first | Lean `bySender`, `scanSenders` [BULK-12]; worker `/api/rows` with `marks` [BULK-12]; app-tests [BULK-12] |
 | UNS-03 (reworded) | Unsubscribing, by any way, marks done all of the sender's Inbox mail, held or not, with one Undo; what else it does follows UNS-08 | app-tests: 700 Inbox messages, all three ways [UNS-03] |
 | UNS-04 (reworded) | Adds: leaving all lists, or the never-opened ones, can mark all their mail done, with one preview | app-tests and journey [UNS-04] |
 

@@ -37,46 +37,46 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | KEY-01 | 2 | `scripts/mvault-check` |
 | KEY-02 | 2 | `scripts/mvault-check` |
 | KEY-03 | 2 | `scripts/mvault-check` |
-| KEY-04 | 3 | `app/Journeys/Day.lean` |
+| KEY-04 | 3 | `app/Journeys/Phone.lean` |
 | KEY-05 | 2 | `scripts/mvault-check` |
 | KEY-06 | 2 | `scripts/mvault-check` |
-| KEY-07 | 3 | `app/Journeys/Day.lean`, `app/Journeys/Edges.lean`, `scripts/mac-check` |
-| KEY-08 | 3 | `app-tests/Core.lean`, `app/Journeys/Day.lean`, `scripts/mac-check` |
-| KEY-09 | 3 | `app/Journeys/Day.lean` |
-| KEY-10 | 2 | `app/Journeys/Edges.lean` |
+| KEY-07 | 3 | `app/Journeys/Phone.lean`, `scripts/mac-check` |
+| KEY-08 | 3 | `app-tests/Core.lean`, `app/Journeys/Phone.lean`, `scripts/mac-check` |
+| KEY-09 | 3 | `app/Journeys/Phone.lean` |
+| KEY-10 | 2 | `app/Journeys/Desk.lean` |
 | KEY-11 | 2 | `scripts/mvault-check` |
 | KEY-12 | 2 | `scripts/mvault-check` |
 | KEY-13 | 2 | `test/workers/access.test.ts` |
 | KEY-14 | 2 | `test/workers/access.test.ts` |
 | KEY-15 | 2 | `scripts/mvault-check` |
 | KEY-16 | 3 | `app-tests/Core.lean` |
-| KEY-17 | 3 | `app-tests/Core.lean`, `app/Journeys/Edges.lean` |
+| KEY-17 | 3 | `app-tests/Core.lean`, `app/Journeys/Desk.lean` |
 | KEY-18 | 3 | none |
 
 ## LST
 
 | Entry | Phase | Proof |
 |---|---|---|
-| LST-01 | 3 | `app-tests/Core.lean`, `app/Journeys/Day.lean` |
-| LST-02 | 3 | `app-tests/Core.lean`, `app/Journeys/Day.lean` |
+| LST-01 | 3 | `app-tests/Core.lean`, `app/Journeys/Phone.lean` |
+| LST-02 | 3 | `app-tests/Core.lean`, `app/Journeys/Phone.lean` |
 | LST-03 | 3 | `app-tests/Core.lean` |
-| LST-04 | 3 | `app-tests/Core.lean`, `app/Journeys/Day.lean` |
+| LST-04 | 3 | `app-tests/Core.lean`, `app/Journeys/Phone.lean` |
 | LST-05 | 3 | `app-tests/Core.lean` |
 | LST-06 | 3 | `app-tests/QuickTest.lean` |
 | LST-07 | 3 | `app-tests/Core.lean` |
 | LST-08 | 3 | `app-tests/Core.lean` |
-| LST-09 | 3 | `app/Journeys/Edges.lean` |
-| LST-10 | 3 | `app/Journeys/Edges.lean` |
-| LST-11 | 3 | `app-tests/Core.lean`, `app/Journeys/Edges.lean` |
+| LST-09 | 3 | `app/Journeys/Desk.lean` |
+| LST-10 | 3 | `app/Journeys/Desk.lean` |
+| LST-11 | 3 | `app-tests/Core.lean`, `app/Journeys/Desk.lean` |
 | LST-12 | 5 | `app-tests/Core.lean` |
 | LST-13 | 3 | `test/workers/ingest.test.ts` |
 | LST-14 | 3 | `test/workers/hostile.test.ts` |
-| LST-15 | 3 | `app/Journeys/Day.lean` |
+| LST-15 | 3 | `app/Journeys/Desk.lean` |
 | LST-16 | 5 | none |
-| LST-17 | 3 | `app/Journeys/Beside.lean`, `scripts/mac-check` |
+| LST-17 | 3 | `app/Journeys/Desk.lean`, `scripts/mac-check` |
 | LST-18 | 3 | `scripts/mac-check` |
 | LST-19 | 3 | none |
-| LST-20 | 3 | `app-tests/Core.lean`, `app/Journeys/Edges.lean` |
+| LST-20 | 3 | `app-tests/Core.lean` |
 | LST-21 | 3 | `app-tests/Core.lean` |
 
 ## SRCH
@@ -88,7 +88,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | SRCH-03 | 4 | `lean/SearchTest.lean` |
 | SRCH-04 | 4 | `lean/SearchTest.lean` |
 | SRCH-05 | 4 | `lean/SearchTest.lean` |
-| SRCH-06 | 4 | `app/Journeys/Finding.lean` |
+| SRCH-06 | 4 | `app/Journeys/Desk.lean` |
 | SRCH-07 | 4 | none |
 | SRCH-08 | 4 | `scripts/mvault-check` |
 | SRCH-09 | 4 | `lean/SearchTest.lean` |
@@ -99,13 +99,13 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | Entry | Phase | Proof |
 |---|---|---|
 | ACT-01 | 2 | `test/workers/ops.test.ts` |
-| ACT-02 | 3 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `app/Journeys/Day.lean` |
+| ACT-02 | 3 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `app/Journeys/Phone.lean` |
 | ACT-03 | 2 | `test/workers/ops.test.ts` |
 | ACT-04 | 2 | `test/workers/ops.test.ts` |
 | ACT-05 | 3 | `app-tests/BulkTest.lean`, `app-tests/Core.lean` |
-| ACT-06 | 3 | `app/Journeys/Day.lean` |
+| ACT-06 | 3 | `app/Journeys/Phone.lean` |
 | ACT-07 | 5 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `test/workers/sort.test.ts` |
-| ACT-08 | 3 | `app/Journeys/Day.lean` |
+| ACT-08 | 3 | `app/Journeys/Phone.lean` |
 | ACT-09 | 3 | `app-tests/Core.lean` |
 
 ## LIFE
@@ -113,11 +113,11 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | Entry | Phase | Proof |
 |---|---|---|
 | LIFE-01 | 2 | `test/workers/keys.test.ts` |
-| LIFE-02 | 3 | `app/Journeys/Edges.lean` |
+| LIFE-02 | 3 | `app/Journeys/Desk.lean` |
 | LIFE-03 | 2 | none |
-| LIFE-04 | 3 | `app/Journeys/Edges.lean` |
-| LIFE-05 | 3 | `app/Journeys/Edges.lean` |
-| LIFE-06 | 3 | `app/Journeys/Day.lean` |
+| LIFE-04 | 3 | `app/Journeys/Phone.lean` |
+| LIFE-05 | 3 | `app/Journeys/Phone.lean` |
+| LIFE-06 | 3 | `app/Journeys/Phone.lean` |
 | LIFE-07 | 3 | `app-tests/Core.lean` |
 | LIFE-08 | 5 | `test/workers/gmail.test.ts` |
 | LIFE-09 | 3 | `test/workers/ops.test.ts` |
@@ -126,30 +126,30 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 
 | Entry | Phase | Proof |
 |---|---|---|
-| SEND-01 | 4 | `app/Journeys/Writing.lean` |
+| SEND-01 | 4 | `app/Journeys/Phone.lean` |
 | SEND-02 | 4 | none |
-| SEND-03 | 4 | `app/Journeys/Writing.lean` |
+| SEND-03 | 4 | `app/Journeys/Phone.lean` |
 | SEND-04 | 4 | `app-tests/Core.lean` |
-| SEND-05 | 4 | `app/Journeys/Writing.lean` |
+| SEND-05 | 4 | `app/Journeys/Phone.lean` |
 | SEND-06 | 4 | none |
 | SEND-07 | 5 | `test/workers/send.test.ts` |
-| SEND-08 | 4 | `app/Journeys/Writing.lean` |
+| SEND-08 | 4 | `app/Journeys/Phone.lean` |
 | SEND-09 | 4 | none |
-| SEND-10 | 4 | `app-tests/WinsTest.lean`, `app/Journeys/Writing.lean`, `test/workers/keys.test.ts` |
-| SEND-11 | 4 | `app/Journeys/Writing.lean`, `test/workers/send.test.ts` |
-| SEND-12 | 4 | `app/Journeys/Writing.lean`, `test/workers/send.test.ts` |
-| SEND-13 | 4 | `app/Journeys/Writing.lean` |
-| SEND-14 | 4 | `app/Journeys/Writing.lean` |
-| SEND-15 | 4 | `app/Journeys/Writing.lean` |
-| SEND-19 | 9 | `app-tests/WinsTest.lean`, `app/Journeys/Writing.lean`, `test/workers/keys.test.ts` |
+| SEND-10 | 4 | `app-tests/WinsTest.lean`, `test/workers/keys.test.ts` |
+| SEND-11 | 4 | `test/workers/send.test.ts` |
+| SEND-12 | 4 | `test/workers/send.test.ts` |
+| SEND-13 | 4 | `app/Journeys/Phone.lean` |
+| SEND-14 | 4 | `app/Journeys/Phone.lean` |
+| SEND-15 | 4 | `app/Journeys/Phone.lean` |
+| SEND-19 | 9 | `app-tests/WinsTest.lean`, `test/workers/keys.test.ts` |
 
 ## CAL
 
 | Entry | Phase | Proof |
 |---|---|---|
-| CAL-01 | 5 | `app/Journeys/Sorting.lean` |
+| CAL-01 | 5 | `app/Journeys/Phone.lean` |
 | CAL-03 | 5 | `app-tests/Core.lean` |
-| CAL-04 | 5 | `app-tests/Core.lean`, `app/Journeys/Sorting.lean` |
+| CAL-04 | 5 | `app-tests/Core.lean` |
 | CAL-06 | 5 | none |
 
 ## BOX
@@ -168,14 +168,14 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | JUNK-01 | 5 | `app-tests/Core.lean`, `lean/JunkTest.lean`, `test/workers/verdicts.test.ts` |
 | JUNK-02 | 5 | `app-tests/Core.lean` |
 | JUNK-03 | 5 | `app-tests/Core.lean` |
-| JUNK-04 | 5 | `app-tests/Core.lean`, `app/Journeys/Sorting.lean` |
+| JUNK-04 | 5 | `app-tests/Core.lean` |
 | JUNK-05 | 5 | `app-tests/Core.lean` |
-| JUNK-06 | 5 | `app-tests/WinsTest.lean`, `app/Journeys/Sorting.lean` |
+| JUNK-06 | 5 | `app-tests/WinsTest.lean` |
 | JUNK-07 | 5 | `test/workers/sort.test.ts` |
 | JUNK-08 | 5 | `app-tests/Core.lean`, `test/workers/sort.test.ts` |
-| JUNK-09 | 5 | `app/Journeys/Sorting.lean`, `lean/JunkTest.lean` |
+| JUNK-09 | 5 | `lean/JunkTest.lean` |
 | JUNK-10 | 5 | `app-tests/Core.lean`, `test/workers/known.test.ts` |
-| JUNK-11 | 5 | `app/Journeys/Sorting.lean`, `test/node/auth.test.ts`, `test/workers/arrival.test.ts` |
+| JUNK-11 | 5 | `test/node/auth.test.ts`, `test/workers/arrival.test.ts` |
 
 ## UNS
 
@@ -228,7 +228,7 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | SET-02 | 5 | none |
 | SET-03 | 3 | `app-tests/Core.lean`, `test/workers/keys.test.ts` |
 | SET-04 | 3 | `app-tests/Core.lean`, `test/workers/keys.test.ts` |
-| SET-05 | 3 | `app/Journeys/Day.lean` |
+| SET-05 | 3 | `app/Journeys/Phone.lean` |
 
 ## HLT
 
@@ -255,9 +255,9 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 
 | Entry | Phase | Proof |
 |---|---|---|
-| OFF-01 | 3 | `app/Journeys/Edges.lean` |
-| OFF-02 | 3 | `app-tests/Core.lean`, `app/Journeys/Edges.lean` |
-| OFF-03 | 3 | `app-tests/Core.lean`, `app/Journeys/Edges.lean` |
+| OFF-01 | 3 | `app/Journeys/Phone.lean` |
+| OFF-02 | 3 | `app-tests/Core.lean`, `app/Journeys/Phone.lean` |
+| OFF-03 | 3 | `app-tests/Core.lean`, `app/Journeys/Phone.lean` |
 | OFF-04 | 3 | `app-tests/Core.lean` |
 
 ## WORK
@@ -286,19 +286,19 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 | CLI-17 | 9 | `scripts/mvault-check` |
 | CLI-18 | 9 | `scripts/mvault-check` |
 | CLI-19 | 9 | `test/workers/asks.test.ts` |
-| CLI-20 | 9 | `app/Journeys/Asking.lean` |
-| CLI-21 | 9 | `app/Journeys/Asking.lean` |
-| CLI-22 | 9 | `app/Journeys/Asking.lean` |
-| CLI-23 | 9 | `app/Journeys/Asking.lean` |
+| CLI-20 | 9 | `app/Journeys/Desk.lean` |
+| CLI-21 | 9 | `app/Journeys/Desk.lean` |
+| CLI-22 | 9 | `app/Journeys/Desk.lean` |
+| CLI-23 | 9 | `app/Journeys/Desk.lean` |
 | CLI-24 | 9 | none |
-| CLI-25 | 9 | `app/Journeys/Asking.lean` |
-| CLI-26 | 9 | `app/Journeys/Asking.lean` |
+| CLI-25 | 9 | `app/Journeys/Desk.lean` |
+| CLI-26 | 9 | `app/Journeys/Desk.lean` |
 | CLI-27 | 9 | `test/workers/asks.test.ts` |
 | CLI-28 | 9 | none |
 | CLI-29 | 9 | `scripts/mvault-check` |
 | CLI-30 | 9 | `scripts/mac-check`, `scripts/mvault-check` |
-| CLI-31 | 9 | `app/Journeys/Asking.lean`, `scripts/mvault-check` |
-| CLI-32 | 9 | `app/Journeys/Asking.lean` |
+| CLI-31 | 9 | `app/Journeys/Desk.lean`, `scripts/mvault-check` |
+| CLI-32 | 9 | `app/Journeys/Desk.lean` |
 
 ## MIG
 
@@ -315,17 +315,17 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 
 | Entry | Phase | Proof |
 |---|---|---|
-| BULK-01 | 9 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
+| BULK-01 | 9 | `app-tests/BulkTest.lean`, `app-tests/Core.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
 | BULK-02 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
 | BULK-03 | 9 | `app-tests/BulkTest.lean`, `app-tests/WinsTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
 | BULK-04 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean`, `app-tests/WinsTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
 | BULK-05 | 9 | `app-tests/BulkTest.lean`, `app-tests/QuickTest.lean` |
 | BULK-06 | 9 | `app-tests/BulkTest.lean` |
 | BULK-07 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
-| BULK-08 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean` |
-| BULK-09 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean` |
-| BULK-12 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
-| BULK-13 | 9 | `app-tests/WinsTest.lean`, `app/Journeys/Finding.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
+| BULK-08 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean` |
+| BULK-09 | 9 | `app-tests/BulkTest.lean` |
+| BULK-12 | 9 | `app-tests/BulkTest.lean`, `lean/BulkTest.lean`, `test/workers/search.test.ts` |
+| BULK-13 | 9 | `app-tests/WinsTest.lean`, `lean/BulkTest.lean`, `test/workers/ops.test.ts` |
 | BULK-10 | 9 | `app-tests/BulkTest.lean`, `app-tests/Core.lean` |
 | BULK-11 | 9 | `app-tests/BulkTest.lean`, `test/workers/gmail-mirror.test.ts` |
 
@@ -335,26 +335,26 @@ A file here names the entry in a title. Whether it passes is for CI to say.
 |---|---|---|
 | RULE-01 | 9 | `app-tests/BulkTest.lean`, `scripts/mvault-check`, `test/workers/rules.test.ts` |
 | RULE-02 | 9 | `app-tests/BulkTest.lean`, `scripts/mvault-check`, `test/workers/rules.test.ts` |
-| RULE-03 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean`, `scripts/mvault-check`, `test/workers/rules.test.ts` |
-| RULE-04 | 9 | `app-tests/BulkTest.lean`, `app/Journeys/Finding.lean` |
+| RULE-03 | 9 | `app-tests/BulkTest.lean`, `scripts/mvault-check`, `test/workers/rules.test.ts` |
+| RULE-04 | 9 | `app-tests/BulkTest.lean` |
 
 ## QCK
 
 | Entry | Phase | Proof |
 |---|---|---|
-| QCK-01 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
-| QCK-02 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
-| QCK-03 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
-| QCK-04 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
-| QCK-05 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
-| QCK-06 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Quick.lean` |
+| QCK-01 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Desk.lean` |
+| QCK-02 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Desk.lean` |
+| QCK-03 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Phone.lean` |
+| QCK-04 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Desk.lean` |
+| QCK-05 | 9 | `app-tests/QuickTest.lean` |
+| QCK-06 | 9 | `app-tests/QuickTest.lean`, `app/Journeys/Desk.lean` |
 
 ## SPL
 
 | Entry | Phase | Proof |
 |---|---|---|
-| SPL-01 | 9 | `app/Journeys/Finding.lean` |
+| SPL-01 | 9 | `app/Journeys/Phone.lean` |
 | SPL-02 | 9 | `app-tests/SplitTest.lean` |
 | SPL-03 | 9 | `test/workers/splits.test.ts` |
 | SPL-04 | 9 | `app-tests/SplitTest.lean` |
-| SPL-05 | 9 | `app-tests/SplitTest.lean`, `app/Journeys/Finding.lean` |
+| SPL-05 | 9 | `app-tests/SplitTest.lean` |

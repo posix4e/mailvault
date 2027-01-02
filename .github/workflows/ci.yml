@@ -113,9 +113,10 @@ jobs:
   # Each keeps what the run before it built on its runner (clean: false), Lean's and Xcode's, which is three to five of a
   # job's minutes when built anew; what a run leaves as its results is taken away first. A job that is not done in
   # fifteen minutes has stopped somewhere and fails.
-  # The app's long checks are a job each, so that they run at the same time on the laptop's four runners, each in a
-  # checkout and a build folder of its own: the app's own tests and half of the iPhone's journeys, the other half, the
-  # iPad's journeys, the Mac.
+  # The app's long checks are a job each, so that they take their turns on the laptop's runners, each in a checkout
+  # and a build folder of its own: the app's own tests and the iPhone's journey, the iPad's journey, the Mac. One
+  # journey to a device, each a stretch of the same day on a vault of its own, and short enough that a job has room
+  # for a build made anew.
   app:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
@@ -138,35 +139,10 @@ jobs:
       - name: loadtest (timings, not blocking)
         run: .lake/build/bin/loadtest || echo "::warning::loadtest went over a time limit on this runner"
         working-directory: app-tests
-      - run: scripts/journeys --half 1
+      - run: scripts/journeys
       - uses: actions/upload-artifact@v4
         with:
-          name: journeys-1
-          # what the page of features is made from; the recordings are large and slow to fetch
-          path: |
-            app/ios/build/journeys/journeys.json
-            app/ios/build/journeys/screenshots
-          if-no-files-found: error
-
-  app-2:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: laptop
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          clean: false
-      - run: rm -rf app/ios/build/journeys app/ios/build/journeys-pad app/ios/build/features
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - run: npm ci
-      - run: scripts/journeys --half 2
-      - uses: actions/upload-artifact@v4
-        with:
-          name: journeys-2
+          name: journeys
           # what the page of features is made from; the recordings are large and slow to fetch
           path: |
             app/ios/build/journeys/journeys.json
@@ -224,7 +200,7 @@ jobs:
   features-page:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: laptop
-    needs: [app, app-2, app-pad]
+    needs: [app, app-pad]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -235,17 +211,13 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          name: journeys-1
-          path: app/ios/build/journeys-1
-      - uses: actions/download-artifact@v4
-        with:
-          name: journeys-2
-          path: app/ios/build/journeys-2
+          name: journeys
+          path: app/ios/build/journeys
       - uses: actions/download-artifact@v4
         with:
           name: journeys-pad
           path: app/ios/build/journeys-pad
-      - run: node scripts/features-page.mjs app/ios/build/features app/ios/build/journeys-1 app/ios/build/journeys-2 app/ios/build/journeys-pad
+      - run: node scripts/features-page.mjs app/ios/build/features app/ios/build/journeys app/ios/build/journeys-pad
       - uses: actions/upload-artifact@v4
         with:
           name: features-page
@@ -293,7 +265,7 @@ jobs:
 
   staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [verify, mvault, app, app-2, app-pad, app-mac]
+    needs: [verify, mvault, app, app-pad, app-mac]
     runs-on: laptop
     timeout-minutes: 15
     # The environment holds staging's Cloudflare token. Whoever can deploy the Worker sees
