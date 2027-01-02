@@ -4,13 +4,13 @@
 #
 #   scripts/journeys [NAME…]          on an iPhone
 #   scripts/journeys --pad [NAME…]    on an iPad
-#   scripts/journeys --part N/K       every Kth of the iPhone's, from the Nth: K runners share them (ci.yml)
+#   scripts/journeys --half 1|2       every other one of the iPhone's, so that two runners share them (ci.yml)
 #
 # The app is built under another id than MailVault's. What was seen is in $UI_OUT (app/ios/build/journeys).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PAD=0; [ "${1:-}" = --pad ] && { PAD=1; shift; }
-PART=0 PARTS=1; [ "${1:-}" = --part ] && { PART="${2%/*}" PARTS="${2#*/}"; shift 2; }
+HALF=0; [ "${1:-}" = --half ] && { HALF="$2"; shift 2; }
 export APP_DIR="$ROOT/app" APP_ROOT=App SCHEME=MailVault MAILVAULT_BUNDLE_ID="${MAILVAULT_BUNDLE_ID:-example.mailvault-v3-try}"
 export UI_BEFORE="$ROOT/scripts/local-vault start" UI_AFTER="$ROOT/scripts/local-vault stop" UI_NAME=journey
 # UI_DEVICE_TYPE names an iPhone on the laptop's runners, for every repository: the iPad has a name of its own
@@ -20,7 +20,7 @@ else export UI_DEVICE_TYPE="${UI_DEVICE_TYPE:-iPhone 17 Pro}" UI_OUT="${UI_OUT:-
 (cd "$APP_DIR" && lake build journeys >/dev/null)
 CI="$APP_DIR/.lake/packages/leannative/framework/native/ci"
 [ $# -gt 0 ] || { if [ "$PAD" = 1 ]; then set -- beside quick escaping; else set -- walking-day edges writing finding splits sorting choosing asking; fi; }
-if [ "$PART" != 0 ]; then n=0; for j in "$@"; do n=$((n + 1)); [ $((n % PARTS)) = $((PART % PARTS)) ] && set -- "$@" "$j"; done; shift "$n"; fi
+if [ "$HALF" != 0 ]; then n=0; for j in "$@"; do n=$((n + 1)); [ $((n % 2)) = $((HALF % 2)) ] && set -- "$@" "$j"; done; shift "$n"; fi
 export UI_JOURNEY="$APP_DIR/.lake/build/bin/journeys $*"
 "$CI/ui-tests"
 # a step's title may end with the spec entries it shows; journey-qa would look for that number on the screen
