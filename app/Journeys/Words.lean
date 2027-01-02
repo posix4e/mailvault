@@ -178,12 +178,40 @@ def chooseIn (sheet : String) (f : Find) (words : String) : UI Unit := do
   unless (← state f).hittable do drag (exactly sheet) 0 (-300)
   tap f
 
-/-- The phone, new, unlocked and with all its mail. -/
-def startsWithItsMail (s : System) : UI Unit := do
-  s.openOn { new := true }
-  unlock s
-  settled 120
-  reads "15 messages" 60
+/-- Back, until the Inbox is there with its Mailboxes: from however deep a page was. -/
+def toInbox : UI Unit := do
+  for _ in [0:5] do
+    if ← exists? (.button "Mailboxes") 2 then return
+    click Find.back
+  unless ← exists? (.button "Mailboxes") 10 do failure "the Inbox did not come back"
+
+/-- Scrolled to, and seen: a line over a list that was scrolled down. -/
+def seeAt (words : String) : UI Unit := do
+  unless ← scrollTo (exactly words) do failure s!"\"{words}\" cannot be scrolled into view"
+  see words
+
+/-- The vault gave this many messages away, and the newest has these words in it. -/
+def left (s : System) (n : Nat) (words : List String) : UI Unit := do
+  recordAction s!"{n} sent, the last with {words}"
+  waitUntil 90 s!"the vault did not send {n} messages, the last with {words}" do
+    let j := (Lean.Json.parse (← s.outbox)).toOption.getD .null
+    let all := j.getArr?.toOption.getD #[]
+    let last := (all.getD 0 .null).compress
+    return all.size == n && words.all fun w => (last.splitOn w).length > 1
+
+/-- Devices are removed from the vault, by the owner at a Mac: every phone and tablet, or the assistant of this name. -/
+def removeDevices (s : System) (named : Option String := none) : IO Unit := do
+  let said ← s.owner ["devices"]
+  let mine := match named with | some n => s!"\"name\":\"{n}\"" | none => "\"kind\":\"device\""
+  let ids := (said.splitOn "{").filterMap fun p => if p.contains mine then ((p.splitOn "\"id\":\"")[1]?).map fun r => (r.splitOn "\"").headD "" else none
+  for id in ids do discard <| s.owner ["revoke", id]
+
+/-- The message the owner's `mvault` finds first for these words: its name in the vault. -/
+def idOf (s : System) (words : String) : UI String := do
+  let found ← s.owner ["search", words, "-n", "1"]
+  let id := (((found.splitOn "\"id\":\"")[1]?).map fun r => (r.splitOn "\"").headD "").getD ""
+  expect (id.length == 32) s!"mvault did not find \"{words}\": {found.take 300}"
+  return id
 
 /-! ## The fifteen messages the journeys name -/
 
@@ -192,5 +220,29 @@ def PROOFS := "Proof pages for the autumn catalogue"
 def INVOICE := "Invoice 2026-0912"
 def SIGNIN := "Sign-in from a new device"
 def NEWSLETTER := "Issue #212: the long tail"
+def DINNER := "Dinner Saturday?"
+
+/-! ## Mail that comes from outside during the day -/
+
+def lines (ls : List String) : String := "\r\n".intercalate ls ++ "\r\n"
+
+def LETTER := "Autumn sale"
+
+/-- Formatted, with a picture inside it, one on the web, and a link that says one place and goes to another. -/
+def letterMail : String := "\r\n".intercalate
+  [ "From: The shop <shop@shop.example>", "To: alex@mail.example", "Subject: " ++ LETTER, "Message-ID: <sale@shop.example>", "MIME-Version: 1.0",
+    "Content-Type: multipart/related; boundary=x", "", "--x", "Content-Type: text/html; charset=utf-8", "",
+    "<h2>Everything <i>must</i> go</h2><img src=\"cid:logo@shop\" width=80 height=80 alt=logo><p><img src=\"https://tracker.example/open.gif\" width=1 height=1></p>",
+    "<p><a href=\"https://elsewhere.example/buy\">www.shop.example</a></p>", "--x", "Content-Type: image/png", "Content-ID: <logo@shop>", "Content-Transfer-Encoding: base64", "",
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "--x--", "" ]
+
+/-- Mail whose sender the receiving server proved, with a calendar's invitation in it. -/
+def invitation (version hour : Nat) : String := lines
+  ["Authentication-Results: mx.cloudflare.net; dkim=pass header.d=studio-ruiz.example header.s=s1; spf=pass smtp.mailfrom=studio-ruiz.example; dmarc=pass header.from=studio-ruiz.example",
+   "From: Ana Ruiz <ana@studio-ruiz.example>", "To: alex@mail.example", s!"Subject: Logo review, version {version}", s!"Message-ID: <logo-{version}@studio-ruiz.example>", "Date: Wed, 16 Dec 2026 12:00:00 +0000", "MIME-Version: 1.0",
+   "Content-Type: multipart/mixed; boundary=\"b\"", "", "--b", "Content-Type: text/plain; charset=utf-8", "", "Let us look at the logos together.", "--b", "Content-Type: text/calendar; method=REQUEST; charset=utf-8", "",
+   "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Studio//EN", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:logo-review@studio-ruiz.example", s!"SEQUENCE:{version}", "DTSTAMP:20261201T100000Z",
+   s!"DTSTART;TZID=Asia/Tokyo:20270114T{hour}0000", s!"DTEND;TZID=Asia/Tokyo:20270114T{hour}3000", "SUMMARY:Logo review", "LOCATION:Dock 4", "ORGANIZER;CN=Ana Ruiz:mailto:ana@studio-ruiz.example",
+   "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:alex@mail.example", "END:VEVENT", "END:VCALENDAR", "--b--"]
 
 end Day
