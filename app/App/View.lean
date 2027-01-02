@@ -659,7 +659,8 @@ def verdictText (a : Asking) : String := match a.verdict with
   | _ => "Could not be checked: no model answered on this device."
 
 /-- An assistant's request: who asks, what it says it is doing and why, every query in words, what a model made of
-them, and Allow or Deny. No word of mail is here. Closing it denies (CLI-22, CLI-24). -/
+them, and Allow or Deny. No word of mail is here. Closing it denies (CLI-22, CLI-24). One that would do something says
+so, and cannot be allowed for ten minutes (CLI-32). -/
 def askingSheet (m : Model) : H :=
   match m.request with
   | none => .spacer
@@ -668,7 +669,9 @@ def askingSheet (m : Model) : H :=
     .sheet s!"{a.name} is asking" (if a.going then none else some .askDeny)
       [ .list
         [ .section "What it says it is doing" "" [ .identified "ask-why" (.text (if a.why.isEmpty then "It gave no description: it is one query." else a.why) .body) ],
-          .section "What it would run" "It gets the answer, and nothing else. It holds no key to your mail." (queryLines a.queries a.abouts .body),
+          .section (if a.changes then "What it would run and do" else "What it would run")
+            (if a.changes then "This changes your mail: this device does what is listed, as you. Nothing is sent, and it holds no key to your mail." else "It gets the answer, and nothing else. It holds no key to your mail.")
+            (queryLines a.queries a.abouts .body),
           .section "Checked by a model" "The model was shown the two parts above and no mail. The assistant wrote both, so this is advice."
             ([ .identified "ask-verdict" (if a.verdict.isEmpty then .progress (verdictText a) else if a.verdict == "differs" then Html.tone .negative (.text (verdictText a) .body) else .text (verdictText a) .body) ] ++
              some' (!a.reason.isEmpty) (quiet (.text a.reason .footnote))),
@@ -682,8 +685,8 @@ def askingSheet (m : Model) : H :=
               -- Deny is first, and nothing can be allowed before the model has answered: what it says changes how tall the
               -- part above is, and a tap that was meant for Deny must not come down on Allow
               [ Html.key "return" (.identified "ask-deny" (.button "Deny" .cancel (some .askDeny))),
-                .identified "ask-allow" (.button "Allow" .plain (if a.verdict.isEmpty then none else some (.askAllow false))),
-                .identified "ask-allow-ten" (.button s!"Allow {a.name} for 10 minutes" .plain (if a.verdict.isEmpty then none else some (.askAllow true))) ]) ] ]
+                .identified "ask-allow" (.button "Allow" .plain (if a.verdict.isEmpty then none else some (.askAllow false))) ] ++
+              some' (!a.changes) (.identified "ask-allow-ten" (.button s!"Allow {a.name} for 10 minutes" .plain (if a.verdict.isEmpty then none else some (.askAllow true))))) ] ]
       (size := .large)
 
 /-- While an assistant is answered without asking, every screen says so, and can end it (CLI-24). -/

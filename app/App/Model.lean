@@ -216,6 +216,8 @@ structure Asking where
   /-- Beside each query that names a message: whose it is and its subject, as this device opened it, or that it cannot
   find it; "" for the others. Mail's words: the owner reads them, and no model is shown them (CLI-22). -/
   abouts : List String := []
+  /-- It would do something, and not only read: it is asked each time, whatever was allowed for ten minutes (CLI-32). -/
+  changes : Bool := false
   /-- "": a model is being asked. `fits`, `differs`, `unsure`; `none`: it could not be checked (CLI-22). -/
   verdict : String := ""
   reason : String := ""

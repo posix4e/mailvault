@@ -88,6 +88,11 @@ def USAGE : String := "mvault [--origin URL] [--text] [--stdin] [--as ASSISTANT]
                                      answer. More than one query is a batch, and must say with --why what it is doing
                                      and why. --with-text: the text of what a search or the list finds, 10 at most.
                                      --show ID --part N: an attachment
+    --as ASSISTANT ask --why TEXT [--mark WHAT=ID]... [--until TIME] [--undo OPERATION]...
+                       [--draft --body FILE|- [--to WHO] [--cc WHO] [--subject TEXT] [--reply ID [--all]]]
+                                     asks the owner to have that done: nothing is changed until they allow it, and then
+                                     their device does it. WHAT is done, undone, toread, untoread, snooze, unsnooze,
+                                     keep or unkeep. A draft waits in Drafts, and only the owner sends it
     --as ASSISTANT mcp               its commands as tools for a program on this Mac, such as Claude Code, over MCP on
                                      standard input and output; none of them sends
 
@@ -108,7 +113,7 @@ structure Options where
   written : Option String := none
 
 /-- `--name` with a value, or alone. -/
-private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply", "--why", "--search", "--show", "--within"]
+private def withValue : List String := ["-n", "--part", "--to", "--until", "--try", "--from", "--client", "--cc", "--subject", "--body", "--on", "--reply", "--why", "--search", "--show", "--within", "--mark", "--undo"]
 private def alone : List String := ["--own", "--all", "--read", "--act", "--draft", "--sign-in", "--off", "--preview-off", "--done", "--expire30", "--ask", "--list", "--drafts", "--with-text"]
 
 def parse (args : List String) (o : Options := {}) : Except String Options :=
@@ -459,7 +464,21 @@ def requestOf (o : Options) : Ask Ask.Request := do
     | some p => match p.toNat? with | some i => pure (some i) | none => fail "bad-request" "--part takes the number that the message's answer gives."
   let named := o.values.reverse.filterMap fun (k, v) =>
     if k == "--search" then some (Ask.Query.search v n text) else if k == "--show" then some (match part with | some i => Ask.Query.attachment v i 0 | none => Ask.Query.open v) else none
-  return { why := (o.values.lookup "--why").getD "", queries := named ++ (if o.flags.contains "--list" then [.list n text] else []) ++ (if o.flags.contains "--drafts" then [.drafts] else []) }
+  -- what is to be done comes after what is to be read, in the order it was said
+  let until' ← (o.values.lookup "--until").mapM timeOf
+  let done ← (o.values.reverse.filter fun (k, _) => k == "--mark" || k == "--undo").mapM fun (k, v) => do
+    if k == "--undo" then return Ask.Query.undo v
+    match v.splitOn "=" with
+    | [what, id] => return Ask.Query.mark what id (if what == "snooze" || what == "keep" then until' else none)
+    | _ => fail "bad-request" "--mark takes WHAT=ID, as in --mark done=ID."
+  let draft ← if !o.flags.contains "--draft" then pure [] else do
+    let words ← match o.written, o.values.lookup "--body" with
+      | some t, _ => pure t
+      | none, none => fail "bad-request" "Say what the draft says: --body FILE, or --body - and its text on standard input."
+      | none, some f => orElse (if f == "-" then do (← IO.getStdin).readToEnd else IO.FS.readFile f) (fail "bad-request" "The file that --body names cannot be read as text.")
+    let get (k : String) := (o.values.lookup k).getD ""
+    pure [Ask.Query.draft (get "--to") (get "--cc") (get "--subject") words (o.values.lookup "--reply") (o.flags.contains "--all")]
+  return { why := (o.values.lookup "--why").getD "", queries := named ++ (if o.flags.contains "--list" then [.list n text] else []) ++ (if o.flags.contains "--drafts" then [.drafts] else []) ++ done ++ draft }
 
 /-- What this Mac keeps for the assistant that asks: its credential, its id and its own key, which opens its answers. -/
 structure Asker where
