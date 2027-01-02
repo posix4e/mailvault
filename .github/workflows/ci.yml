@@ -174,20 +174,30 @@ jobs:
             app/ios/build/journeys-pad/screenshots
           if-no-files-found: error
 
+  # On GitHub's own Mac, as `mvault` is: nobody is at that Mac, and the laptop's second runner is then the iPad's alone.
   app-mac:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: laptop
-    timeout-minutes: 15
+    runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          clean: false
-      - run: rm -rf app/ios/build/journeys app/ios/build/journeys-pad app/ios/build/features
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+            libs/cryptokit/.lake
+            app/.lake
+          key: app-mac-lean-${{ hashFiles('app/lean-toolchain', 'app/lake-manifest.json') }}-${{ github.sha }}
+          restore-keys: app-mac-lean-${{ hashFiles('app/lean-toolchain', 'app/lake-manifest.json') }}-
+      - name: elan
+        run: |
+          [ -x "$HOME/.elan/bin/elan" ] || curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
       # the vault's tool and the app's packages, which the journeys fetch in their own jobs
       - run: lake build mvault
