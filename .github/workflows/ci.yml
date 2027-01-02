@@ -62,20 +62,32 @@ jobs:
       - run: npx wrangler deploy --env="" --dry-run
 
   # `mvault` against the real Worker, on a throwaway vault on the runner itself.
+  # On GitHub's own Mac, which is free for a public repository: the laptop's runners are then the app's alone, and the
+  # time limits in these tests are not at the mercy of what else the laptop is doing. It needs a Mac (CryptoKit). What
+  # Lean built is kept from one run to the next; without that every run builds all of it, which takes far longer.
   mvault:
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: laptop
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # v1's own code is in the history (migrate/build)
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+            libs/cryptokit/.lake
+          key: mvault-lean-${{ hashFiles('lean/lean-toolchain') }}-${{ github.sha }}
+          restore-keys: mvault-lean-${{ hashFiles('lean/lean-toolchain') }}-
+      - name: elan
+        run: |
+          [ -x "$HOME/.elan/bin/elan" ] || curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - run: lake test
         working-directory: libs/cryptokit
