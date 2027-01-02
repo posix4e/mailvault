@@ -79,12 +79,14 @@ try:
         if any(i.startswith("✓") for i in s.get("now", {}).get("menu", [])): run(["wait 3000", "press login", "wait 2500"]); return True
         return False
     if login_off(): print("     its login item was on, from a run before: turned off")
-    s, ended = run(meanwhile=lambda: arrive("With the window closed"), script=["wait 3000", "say locked", f"unlock {v['passphrase']}", *[x for n in range(11) for x in ("wait 800", f"say offer{n}")], "dismiss", "wait 1500", "say inbox",
+    s, ended = run(meanwhile=lambda: arrive("With the window closed"), script=["wait 3000", "say locked", f"unlock {v['passphrase']}", *[x for n in range(11) for x in ("wait 800", f"say offer{n}")], "dismiss", *[x for n in range(8) for x in ("wait 1000", f"say inbox{n}")],
                     "choose Next message", "wait 4000", "say message", "choose Done", "wait 3000", "say done", "choose Undo", "wait 3000", "say undone",
                     "choose New message", "wait 3000", "say writing", "choose Back", "wait 2000", "choose Next message", "wait 3000", "choose To read", "wait 2000", "say toread", "choose Not to read", "wait 2000", "signed-out", "wait 1000", "say needs",
                     "window 0", "wait 2500", "say closed", "wait 63000", "say later", "press show", "wait 3500", "say again", "press lock", "wait 2500", "say lockedagain"])
     L = lambda k: words(s.get(k, {}))
     OFFER = "Start MailVault when you log in?"
+    # the question takes its time to go on a slow Mac (GitHub's): the first look at the window without it
+    s["inbox"] = next((s[f"inbox{n}"] for n in range(8) if f"inbox{n}" in s and OFFER not in L(f"inbox{n}")), s.get("inbox7", {}))
     check("a new Mac asks for the passphrase, and has its icon", "Open your vault" in L("locked") and s["locked"]["icon"] and s["locked"]["label"] == "MailVault: Locked", s.get("locked"))
     check("WORK-01: unlocked, it asks once whether to start at login", any(OFFER in L(f"offer{n}") for n in range(11)), L("offer10"))
     check("with the passphrase, the lists, the mail and no message chosen, side by side", OFFER not in L("inbox") and all(w in L("inbox") for w in ["Inbox · 15", "To read", "Settings", "15 messages", "Nadia Ferreira", "No message chosen"]), L("inbox"))
