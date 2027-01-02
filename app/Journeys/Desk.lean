@@ -123,7 +123,7 @@ def desk (start : IO System) : Journey :=
       pressKey "return"
       reads "1 message found. All 16 looked through." 40
       reads PROOFS
-      checkpoint "10-found" "'Proof pages for the autumn catalogue' is found, and 'All 16 looked through.'"
+      checkpoint "10-found" "For 'autumn cata' it says '1 message found. All 16 looked through.'"
 
     step "In Search, Escape closes the message that was found, and then Search, back to '15 messages' [QCK-06]" do
       click (exactly PROOFS)
